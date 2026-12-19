@@ -1,7 +1,12 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { maskSecret } from "@/lib/utils";
-import { PROVIDER_PRESETS, type ProviderId } from "./presets";
+import {
+  EFFORT_VALUES,
+  PROVIDER_PRESETS,
+  type ProviderId,
+  type ReasoningEffort,
+} from "./presets";
 
 export interface EffectiveSettings {
   provider: ProviderId;
@@ -9,6 +14,8 @@ export interface EffectiveSettings {
   apiKey: string;
   fastModel: string;
   smartModel: string;
+  fastEffort: ReasoningEffort;
+  smartEffort: ReasoningEffort;
   syncCron: string;
   skipCommunityTop5Summary: boolean;
   hideCuratedGithubLists: boolean;
@@ -25,6 +32,8 @@ export interface MaskedSettings {
   apiKeyMasked: string;
   fastModel: string;
   smartModel: string;
+  fastEffort: ReasoningEffort;
+  smartEffort: ReasoningEffort;
   syncCron: string;
   skipCommunityTop5Summary: boolean;
   hideCuratedGithubLists: boolean;
@@ -41,6 +50,8 @@ const SETTING_KEYS = [
   "llm_api_key",
   "llm_fast_model",
   "llm_smart_model",
+  "llm_fast_effort",
+  "llm_smart_effort",
   "sync_cron",
   "skip_community_top5_summary",
   "hide_curated_github_lists",
@@ -49,6 +60,14 @@ const SETTING_KEYS = [
   "linuxdo_api_key",
   "linuxdo_api_username",
 ] as const;
+
+function normalizeEffort(
+  raw: string | undefined,
+  fallback: ReasoningEffort
+): ReasoningEffort {
+  const val = (raw || "").trim().toLowerCase() as ReasoningEffort;
+  return EFFORT_VALUES.includes(val) ? val : fallback;
+}
 
 export function getAllSettingRows(): Record<string, string> {
   const db = getDb();
@@ -81,6 +100,14 @@ export function getEffectiveSettings(): EffectiveSettings {
     saved.llm_fast_model || process.env.LLM_FAST_MODEL || preset.fastModel;
   const smartModel =
     saved.llm_smart_model || process.env.LLM_SMART_MODEL || preset.smartModel;
+  const fastEffort = normalizeEffort(
+    saved.llm_fast_effort || process.env.LLM_FAST_EFFORT,
+    preset.fastEffort
+  );
+  const smartEffort = normalizeEffort(
+    saved.llm_smart_effort || process.env.LLM_SMART_EFFORT,
+    preset.smartEffort
+  );
 
   return {
     provider,
@@ -88,6 +115,8 @@ export function getEffectiveSettings(): EffectiveSettings {
     apiKey: apiKey.trim(),
     fastModel: fastModel.trim(),
     smartModel: smartModel.trim(),
+    fastEffort,
+    smartEffort,
     syncCron: saved.sync_cron || process.env.SYNC_CRON || "30 7 * * *",
     skipCommunityTop5Summary: saved.skip_community_top5_summary === "1",
     hideCuratedGithubLists: saved.hide_curated_github_lists !== "0",
@@ -119,6 +148,8 @@ export function getMaskedSettings(): MaskedSettings {
     apiKeyMasked: maskSecret(s.apiKey),
     fastModel: s.fastModel,
     smartModel: s.smartModel,
+    fastEffort: s.fastEffort,
+    smartEffort: s.smartEffort,
     syncCron: s.syncCron,
     skipCommunityTop5Summary: s.skipCommunityTop5Summary,
     hideCuratedGithubLists: s.hideCuratedGithubLists,

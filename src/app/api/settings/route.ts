@@ -3,10 +3,21 @@ import { gte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { getMaskedSettings, upsertSetting } from "@/lib/llm/config";
-import { PROVIDER_LIST } from "@/lib/llm/presets";
+import { EFFORT_OPTIONS, PROVIDER_LIST } from "@/lib/llm/presets";
 import { todayDateStr } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+
+const EffortEnum = z.enum([
+  "default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
 
 const UpdateSchema = z.object({
   provider: z.enum(["deepseek", "gemini", "openai", "qwen", "custom"]).optional(),
@@ -15,6 +26,8 @@ const UpdateSchema = z.object({
   clearApiKey: z.boolean().optional(),
   fastModel: z.string().optional(),
   smartModel: z.string().optional(),
+  fastEffort: EffortEnum.optional(),
+  smartEffort: EffortEnum.optional(),
   syncCron: z.string().optional(),
   skipCommunityTop5Summary: z.boolean().optional(),
   hideCuratedGithubLists: z.boolean().optional(),
@@ -64,6 +77,7 @@ export async function GET() {
   return NextResponse.json({
     settings: getMaskedSettings(),
     presets: PROVIDER_LIST,
+    effortOptions: EFFORT_OPTIONS,
     usage: getTokenStats(),
   });
 }
@@ -87,6 +101,8 @@ export async function PUT(req: Request) {
   }
   if (d.fastModel !== undefined) upsertSetting("llm_fast_model", d.fastModel.trim());
   if (d.smartModel !== undefined) upsertSetting("llm_smart_model", d.smartModel.trim());
+  if (d.fastEffort !== undefined) upsertSetting("llm_fast_effort", d.fastEffort);
+  if (d.smartEffort !== undefined) upsertSetting("llm_smart_effort", d.smartEffort);
   if (d.syncCron !== undefined) upsertSetting("sync_cron", d.syncCron.trim());
   if (d.skipCommunityTop5Summary !== undefined) {
     upsertSetting(

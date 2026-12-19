@@ -1,5 +1,6 @@
 import { getDb, schema } from "@/db";
 import { getEffectiveSettings, type EffectiveSettings } from "./config";
+import type { ProviderId, ReasoningEffort } from "./presets";
 
 export type ModelTier = "fast" | "smart";
 
@@ -21,10 +22,61 @@ function resolveModel(settings: EffectiveSettings, tier: ModelTier): string {
   return settings.fastModel || settings.smartModel;
 }
 
+function resolveEffort(
+  settings: EffectiveSettings,
+  tier: ModelTier
+): ReasoningEffort {
+  return tier === "smart" ? settings.smartEffort : settings.fastEffort;
+}
+
+function applyEffortParams(
+  body: Record<string, unknown>,
+  provider: ProviderId,
+  effort: ReasoningEffort
+) {
+  if (!effort || effort === "default") return;
+  if (provider === "qwen") {
+    if (effort === "none") {
+      body.enable_thinking = false;
+    } else {
+      body.enable_thinking = true;
+      body.reasoning_effort =
+        effort === "xhigh" || effort === "max"
+          ? "high"
+          : effort === "minimal"
+            ? "low"
+            : effort;
+    }
+    return;
+  }
+  if (provider === "deepseek") {
+    const mapped =
+      effort === "minimal"
+        ? "low"
+        : effort === "medium" || effort === "xhigh"
+          ? "high"
+          : effort;
+    body.reasoning_effort = mapped;
+    return;
+  }
+  // gemini, openai, custom
+  body.reasoning_effort = effort;
+}
+
+function isEffortRejectedError(status: number, errText: string): boolean {
+  if (status !== 400) return false;
+  return /reasoning_effort|enable_thinking|\bthinking\b|\beffort\b/i.test(errText);
+}
+
 function chatEndpoint(baseUrl: string): string {
   const clean = baseUrl.replace(/\/+$/, "");
   if (clean.endsWith("/chat/completions")) return clean;
   return `${clean}/chat/completions`;
+}
+
+export function modelsEndpoint(baseUrl: string): string {
+  const clean = baseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  return `${clean}/models`;
 }
 
 export function logLlmUsage(params: {
@@ -88,39 +140,65 @@ export async function chatCompletionText(params: {
     throw new Error("未配置大模型 API Key，请点击右上角「设置」进行配置。");
   }
   const model = resolveModel(settings, params.tier);
+  const effort = resolveEffort(settings, params.tier);
   const messages: ChatMessage[] = [
     { role: "system", content: params.system },
     { role: "user", content: params.user },
   ];
 
   const isReasoningModel = /^(o[134]|deepseek-reasoner)/i.test(model);
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    max_tokens: params.maxTokens ?? 2048,
+  const isHighEffort = effort === "high" || effort === "xhigh" || effort === "max";
+  const buildBody = (withEffort: boolean) => {
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      max_tokens: isHighEffort
+        ? Math.max(params.maxTokens ?? 2048, 4096)
+        : (params.maxTokens ?? 2048),
+    };
+    if (!isReasoningModel) {
+      body.temperature = params.temperature ?? 0.2;
+    }
+    if (params.jsonMode && !isReasoningModel && settings.provider !== "qwen") {
+      body.response_format = { type: "json_object" };
+    }
+    if (withEffort) {
+      applyEffortParams(body, settings.provider, effort);
+    }
+    return body;
   };
-  if (!isReasoningModel) {
-    body.temperature = params.temperature ?? 0.2;
-  }
-  if (params.jsonMode && !isReasoningModel && settings.provider !== "qwen") {
-    body.response_format = { type: "json_object" };
-  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    const res = await fetch(chatEndpoint(settings.baseUrl), {
+    let res = await fetch(chatEndpoint(settings.baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${settings.apiKey}`,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(buildBody(true)),
       signal: controller.signal,
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(`LLM 请求失败 (${res.status}): ${errBody.slice(0, 300)}`);
+      if (effort !== "default" && isEffortRejectedError(res.status, errBody)) {
+        res = await fetch(chatEndpoint(settings.baseUrl), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${settings.apiKey}`,
+          },
+          body: JSON.stringify(buildBody(false)),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const retryErr = await res.text().catch(() => "");
+          throw new Error(`LLM 请求失败 (${res.status}): ${retryErr.slice(0, 300)}`);
+        }
+      } else {
+        throw new Error(`LLM 请求失败 (${res.status}): ${errBody.slice(0, 300)}`);
+      }
     }
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -186,9 +264,11 @@ export async function* streamChatCompletion(params: {
     throw new Error("未配置大模型 API Key，请点击右上角「设置」进行配置。");
   }
   const model = resolveModel(settings, params.tier);
+  const effort = resolveEffort(settings, params.tier);
   const isReasoningModel = /^(o[134]|deepseek-reasoner)/i.test(model);
+  const isHighEffort = effort === "high" || effort === "xhigh" || effort === "max";
 
-  const makeRequest = async (includeUsage: boolean) => {
+  const makeRequest = async (includeUsage: boolean, withEffort: boolean) => {
     const body: Record<string, unknown> = {
       model,
       messages: [
@@ -196,13 +276,18 @@ export async function* streamChatCompletion(params: {
         { role: "user", content: params.user },
       ],
       stream: true,
-      max_tokens: params.maxTokens ?? 4096,
+      max_tokens: isHighEffort
+        ? Math.max(params.maxTokens ?? 4096, 8192)
+        : (params.maxTokens ?? 4096),
     };
     if (!isReasoningModel) {
       body.temperature = params.temperature ?? 0.3;
     }
     if (includeUsage) {
       body.stream_options = { include_usage: true };
+    }
+    if (withEffort) {
+      applyEffortParams(body, settings.provider, effort);
     }
     return fetch(chatEndpoint(settings.baseUrl), {
       method: "POST",
@@ -214,10 +299,23 @@ export async function* streamChatCompletion(params: {
     });
   };
 
-  let res = await makeRequest(true);
+  let res = await makeRequest(true, true);
   if (!res.ok && res.status === 400) {
-    // Some OpenAI-compatible gateways reject stream_options
-    res = await makeRequest(false);
+    const firstErr = await res.text().catch(() => "");
+    if (effort !== "default" && isEffortRejectedError(res.status, firstErr)) {
+      res = await makeRequest(true, false);
+    } else {
+      // Some OpenAI-compatible gateways reject stream_options
+      res = await makeRequest(false, true);
+      if (!res.ok && res.status === 400 && effort !== "default") {
+        const secondErr = await res.text().catch(() => "");
+        if (isEffortRejectedError(res.status, secondErr)) {
+          res = await makeRequest(false, false);
+        } else {
+          throw new Error(`LLM 流式请求失败 (${res.status}): ${secondErr.slice(0, 300)}`);
+        }
+      }
+    }
   }
   if (!res.ok || !res.body) {
     const errBody = await res.text().catch(() => "");
@@ -306,14 +404,18 @@ export async function* streamChatCompletion(params: {
 }
 
 export async function testLlmConnection(override?: {
+  provider?: ProviderId;
   baseUrl?: string;
   apiKey?: string;
   model?: string;
+  effort?: ReasoningEffort;
 }): Promise<{ ok: boolean; latencyMs: number; model: string; message: string }> {
   const settings = getEffectiveSettings();
+  const provider = override?.provider || settings.provider;
   const baseUrl = (override?.baseUrl || settings.baseUrl).replace(/\/+$/, "");
   const apiKey = (override?.apiKey || settings.apiKey).trim();
   const model = (override?.model || settings.fastModel || settings.smartModel).trim();
+  const effort: ReasoningEffort = override?.effort || settings.fastEffort;
 
   if (!baseUrl || !apiKey || !model) {
     return {
@@ -328,38 +430,47 @@ export async function testLlmConnection(override?: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
+    const body: Record<string, unknown> = {
+      model,
+      messages: [{ role: "user", content: "Reply with OK only." }],
+      max_tokens:
+        effort === "high" || effort === "xhigh" || effort === "max" ? 512 : 64,
+    };
+    applyEffortParams(body, provider, effort);
+
     const res = await fetch(chatEndpoint(baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: "Reply with OK only." }],
-        max_tokens: 16,
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     const latencyMs = Date.now() - started;
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
+      const effortHint =
+        effort !== "default" && isEffortRejectedError(res.status, txt)
+          ? `（该模型可能不支持 effort="${effort}"，请调整思考深度后重试）`
+          : "";
       return {
         ok: false,
         latencyMs,
         model,
-        message: `HTTP ${res.status}: ${txt.slice(0, 200)}`,
+        message: `HTTP ${res.status}${effortHint}: ${txt.slice(0, 200)}`,
       };
     }
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const reply = (json.choices?.[0]?.message?.content || "").trim();
+    const effortNote = effort !== "default" ? `，effort=${effort}` : "";
     return {
       ok: true,
       latencyMs,
       model,
-      message: `连接成功（${latencyMs}ms），响应：${reply || "OK"}`,
+      message: `连接成功（${latencyMs}ms${effortNote}），响应：${reply || "OK"}`,
     };
   } catch (err) {
     return {

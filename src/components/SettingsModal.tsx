@@ -1,10 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { X, CheckCircle2, AlertCircle, Loader2, Zap, Coins } from "lucide-react";
+import { X, CheckCircle2, AlertCircle, Loader2, Zap, Coins, RefreshCw } from "lucide-react";
 import { useUi } from "./UiContext";
+import { ModelCombobox } from "./ModelCombobox";
 import { formatCompactNumber } from "@/lib/utils";
-import type { ProviderPreset, ProviderId } from "@/lib/llm/presets";
+import type {
+  ProviderPreset,
+  ProviderId,
+  ReasoningEffort,
+  EffortOption,
+} from "@/lib/llm/presets";
 
 interface MaskedSettingsResp {
   provider: ProviderId;
@@ -13,6 +19,8 @@ interface MaskedSettingsResp {
   apiKeyMasked: string;
   fastModel: string;
   smartModel: string;
+  fastEffort: ReasoningEffort;
+  smartEffort: ReasoningEffort;
   syncCron: string;
   skipCommunityTop5Summary: boolean;
   hideCuratedGithubLists: boolean;
@@ -46,6 +54,10 @@ const TASK_LABELS: Record<string, string> = {
 export function SettingsModal() {
   const { settingsOpen, closeSettings, setLlmConfigured, triggerRefresh } = useUi();
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [effortOptions, setEffortOptions] = useState<EffortOption[]>([]);
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchModelsMsg, setFetchModelsMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [current, setCurrent] = useState<MaskedSettingsResp | null>(null);
   const [usage, setUsage] = useState<UsageStats | null>(null);
 
@@ -54,6 +66,8 @@ export function SettingsModal() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [fastModel, setFastModel] = useState("");
   const [smartModel, setSmartModel] = useState("");
+  const [fastEffort, setFastEffort] = useState<ReasoningEffort>("default");
+  const [smartEffort, setSmartEffort] = useState<ReasoningEffort>("default");
   const [skipCommunityTop5, setSkipCommunityTop5] = useState(false);
   const [githubTokenInput, setGithubTokenInput] = useState("");
   const [openalexKeyInput, setOpenalexKeyInput] = useState("");
@@ -70,10 +84,12 @@ export function SettingsModal() {
     if (!settingsOpen) return;
     setTestResult(null);
     setSaveNotice("");
+    setFetchModelsMsg(null);
     fetch("/api/settings")
       .then((r) => r.json())
       .then((d) => {
         setPresets(d.presets || []);
+        setEffortOptions(d.effortOptions || []);
         setUsage(d.usage || null);
         const s: MaskedSettingsResp = d.settings;
         if (s) {
@@ -82,6 +98,8 @@ export function SettingsModal() {
           setBaseUrl(s.baseUrl);
           setFastModel(s.fastModel);
           setSmartModel(s.smartModel);
+          setFastEffort(s.fastEffort || "default");
+          setSmartEffort(s.smartEffort || "default");
           setSyncCron(s.syncCron);
           setSkipCommunityTop5(s.skipCommunityTop5Summary);
           setLinuxdoUsername(s.linuxdoApiUsername || "");
@@ -97,6 +115,12 @@ export function SettingsModal() {
   if (!settingsOpen) return null;
 
   const activePreset = presets.find((p) => p.id === provider);
+  const fastModelList = Array.from(
+    new Set([...(activePreset?.fastOptions || []), ...remoteModels])
+  );
+  const smartModelList = Array.from(
+    new Set([...(activePreset?.smartOptions || []), ...remoteModels])
+  );
 
   const selectPreset = (p: ProviderPreset) => {
     setProvider(p.id);
@@ -104,8 +128,41 @@ export function SettingsModal() {
       setBaseUrl(p.baseUrl);
       setFastModel(p.fastModel);
       setSmartModel(p.smartModel);
+      setFastEffort(p.fastEffort);
+      setSmartEffort(p.smartEffort);
     }
+    setRemoteModels([]);
+    setFetchModelsMsg(null);
     setTestResult(null);
+  };
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setFetchModelsMsg(null);
+    try {
+      const res = await fetch("/api/settings/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl,
+          apiKey: apiKeyInput || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        setFetchModelsMsg({ ok: false, text: d.message || "拉取失败" });
+      } else {
+        setRemoteModels(Array.isArray(d.models) ? d.models : []);
+        setFetchModelsMsg({ ok: true, text: d.message || "拉取成功" });
+      }
+    } catch (err) {
+      setFetchModelsMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "拉取失败",
+      });
+    } finally {
+      setFetchingModels(false);
+    }
   };
 
   const handleSave = async () => {
@@ -121,6 +178,8 @@ export function SettingsModal() {
           apiKey: apiKeyInput || undefined,
           fastModel,
           smartModel,
+          fastEffort,
+          smartEffort,
           syncCron,
           skipCommunityTop5Summary: skipCommunityTop5,
           githubToken: githubTokenInput || undefined,
@@ -155,9 +214,11 @@ export function SettingsModal() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          provider,
           baseUrl,
           apiKey: apiKeyInput || undefined,
           model: fastModel || smartModel,
+          effort: fastEffort,
         }),
       });
       const d = await res.json();
@@ -292,39 +353,96 @@ export function SettingsModal() {
                   className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-ink-muted">
-                  批处理轻量模型（每日翻译/晨报）
-                </label>
-                <input
-                  type="text"
-                  value={fastModel}
-                  onChange={(e) => setFastModel(e.target.value)}
-                  list="fast-model-options"
-                  className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
-                />
-                <datalist id="fast-model-options">
-                  {activePreset?.fastOptions.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  模型与思考深度（点 ▼ 展开全部模型，也可直接输入自定义 ID）
+                </span>
+                <div className="flex items-center gap-2">
+                  {fetchModelsMsg && (
+                    <span
+                      className={`text-[11px] ${
+                        fetchModelsMsg.ok
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-red-600 dark:text-red-400"
+                      }`}
+                    >
+                      {fetchModelsMsg.text}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleFetchModels}
+                    disabled={fetchingModels}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-muted transition hover:border-accent hover:text-accent disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${fetchingModels ? "animate-spin text-accent" : ""}`}
+                    />
+                    拉取远程模型列表
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-ink-muted">
-                  深度精读模型（按需点击触发）
-                </label>
-                <input
-                  type="text"
-                  value={smartModel}
-                  onChange={(e) => setSmartModel(e.target.value)}
-                  list="smart-model-options"
-                  className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
-                />
-                <datalist id="smart-model-options">
-                  {activePreset?.smartOptions.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
+
+              <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/30 p-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-ink">
+                    批处理轻量模型（每日翻译/晨报）
+                  </label>
+                  <ModelCombobox
+                    value={fastModel}
+                    onChange={setFastModel}
+                    options={fastModelList}
+                    ariaLabel="批处理轻量模型"
+                    placeholder="选择或输入轻量模型 ID..."
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-muted">
+                    思考深度（Effort）
+                  </label>
+                  <select
+                    value={fastEffort}
+                    onChange={(e) => setFastEffort(e.target.value as ReasoningEffort)}
+                    className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                  >
+                    {effortOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} — {opt.hint}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/30 p-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-ink">
+                    深度精读模型（按需点击触发）
+                  </label>
+                  <ModelCombobox
+                    value={smartModel}
+                    onChange={setSmartModel}
+                    options={smartModelList}
+                    ariaLabel="深度精读模型"
+                    placeholder="选择或输入深度模型 ID..."
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-muted">
+                    思考深度（Effort）
+                  </label>
+                  <select
+                    value={smartEffort}
+                    onChange={(e) => setSmartEffort(e.target.value as ReasoningEffort)}
+                    className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                  >
+                    {effortOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} — {opt.hint}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
 
