@@ -1,11 +1,10 @@
-import { eq, desc, inArray } from "drizzle-orm";
+import { eq, desc, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { chatCompletionJSON } from "@/lib/llm/client";
 import { getEffectiveSettings, isLlmConfigured } from "@/lib/llm/config";
 import { COMMUNITY_BATCH_SYSTEM, COMMUNITY_TOP5_SYSTEM } from "@/lib/llm/prompts";
 import {
   fetchWithTimeout,
-  safeJsonParse,
   todayDateStr,
   truncateText,
 } from "@/lib/utils";
@@ -380,51 +379,93 @@ export async function collectCommunity(): Promise<{
     }
   }
 
-  // Layer 1: Single batched LLM call for ONLY newly ingested posts (~3k tokens total)
-  if (isLlmConfigured() && newPosts.length > 0) {
-    try {
-      const res = await chatCompletionJSON<{
-        items: Array<{
-          id: string;
-          titleZh?: string;
-          tags?: string[];
-          clusterTopic?: string;
-        }>;
-      }>({
-        tier: "fast",
-        taskType: "community_layer1_batch",
-        system: COMMUNITY_BATCH_SYSTEM,
-        user: JSON.stringify(
-          newPosts.slice(0, 40).map((p) => ({
-            id: p.id,
-            source: p.source,
-            isChinese: p.isChineseSource,
-            title: p.title,
-            tag: p.nodeOrTag,
-          }))
-        ),
-        maxTokens: 2500,
-      });
+  // Layer 1: Single batched LLM call for untranslated English posts (including backfill) + newly ingested Chinese posts for clustering (~3k tokens total)
+  if (isLlmConfigured()) {
+    const untranslatedRows = db
+      .select()
+      .from(schema.communityPosts)
+      .where(isNull(schema.communityPosts.titleZh))
+      .orderBy(desc(schema.communityPosts.score))
+      .limit(40)
+      .all();
 
-      for (const item of res.data?.items || []) {
-        if (!item.id) continue;
-        const orig = newPosts.find((p) => p.id === item.id);
-        if (!orig) continue;
-        db.update(schema.communityPosts)
-          .set({
-            titleZh: orig.isChineseSource
-              ? orig.title
-              : (item.titleZh || orig.title).trim(),
-            tagsJson: JSON.stringify((item.tags || []).slice(0, 2)),
-            clusterTopic: (item.clusterTopic || "").trim() || null,
-          })
-          .where(eq(schema.communityPosts.id, item.id))
-          .run();
+    const processMap = new Map<
+      string,
+      {
+        id: string;
+        source: string;
+        isChineseSource: boolean;
+        title: string;
+        nodeOrTag: string;
       }
-    } catch (err) {
-      errors.push(
-        `社区批量标题翻译: ${err instanceof Error ? err.message : String(err)}`
-      );
+    >();
+    for (const r of untranslatedRows) {
+      processMap.set(r.id, {
+        id: r.id,
+        source: r.source,
+        isChineseSource: r.isChineseSource === 1,
+        title: r.title,
+        nodeOrTag: r.nodeOrTag,
+      });
+    }
+    for (const p of newPosts) {
+      if (p.isChineseSource && !processMap.has(p.id)) {
+        processMap.set(p.id, {
+          id: p.id,
+          source: p.source,
+          isChineseSource: true,
+          title: p.title,
+          nodeOrTag: p.nodeOrTag,
+        });
+      }
+    }
+    const postsToProcess = Array.from(processMap.values()).slice(0, 40);
+
+    if (postsToProcess.length > 0) {
+      try {
+        const res = await chatCompletionJSON<{
+          items: Array<{
+            id: string;
+            titleZh?: string;
+            tags?: string[];
+            clusterTopic?: string;
+          }>;
+        }>({
+          tier: "fast",
+          taskType: "community_layer1_batch",
+          system: COMMUNITY_BATCH_SYSTEM,
+          user: JSON.stringify(
+            postsToProcess.map((p) => ({
+              id: p.id,
+              source: p.source,
+              isChinese: p.isChineseSource,
+              title: p.title,
+              tag: p.nodeOrTag,
+            }))
+          ),
+          maxTokens: 2500,
+        });
+
+        for (const item of res.data?.items || []) {
+          if (!item.id) continue;
+          const orig = processMap.get(item.id);
+          if (!orig) continue;
+          db.update(schema.communityPosts)
+            .set({
+              titleZh: orig.isChineseSource
+                ? orig.title
+                : (item.titleZh || orig.title).trim(),
+              tagsJson: JSON.stringify((item.tags || []).slice(0, 2)),
+              clusterTopic: (item.clusterTopic || "").trim() || null,
+            })
+            .where(eq(schema.communityPosts.id, item.id))
+            .run();
+        }
+      } catch (err) {
+        errors.push(
+          `社区批量标题翻译: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
     }
   }
 
@@ -519,10 +560,6 @@ export async function collectCommunity(): Promise<{
       })
       .run();
   }
-
-  // Touch unused import guard
-  void inArray;
-  void safeJsonParse;
 
   return { fetched: rawPosts.length, inserted, errors };
 }
