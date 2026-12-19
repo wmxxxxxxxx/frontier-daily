@@ -325,7 +325,18 @@ export function AnalysisDrawer() {
             </div>
           ) : (
             <article className="prose-brief">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  table: ({ children }) => (
+                    <div className="prose-table-wrap">
+                      <table>{children}</table>
+                    </div>
+                  ),
+                }}
+              >
+                {content}
+              </ReactMarkdown>
               {status === "streaming" && (
                 <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />
               )}
