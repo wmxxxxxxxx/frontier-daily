@@ -388,7 +388,7 @@ export default function BriefingPage() {
                 >
                   {p.hasAnalysis && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
                   <Sparkles className="h-3 w-3" />
-                  精读
+                  {p.hasAnalysis ? "查看精读" : "精读"}
                 </button>
               </div>
             ))}
@@ -462,7 +462,7 @@ export default function BriefingPage() {
                 >
                   {r.hasAnalysis && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
                   <Sparkles className="h-3 w-3" />
-                  拆解
+                  {r.hasAnalysis ? "查看解析" : "拆解"}
                 </button>
               </div>
             ))}

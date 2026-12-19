@@ -78,7 +78,7 @@ export default function GithubPage() {
         hideLists: hideLists ? "1" : "0",
         q: search.trim(),
       });
-      const res = await fetch(`/api/github?${qs.toString()}`);
+      const res = await fetch(`/api/github?${qs.toString()}`, { cache: "no-store" });
       const d = await res.json();
       setItems(d.items || []);
       setLanguages(d.languages || []);
@@ -204,6 +204,11 @@ export default function GithubPage() {
                   {r.isCuratedList && (
                     <span className="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] text-ink-subtle">
                       合集/清单
+                    </span>
+                  )}
+                  {r.hasAnalysis && (
+                    <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                      已缓存解析
                     </span>
                   )}
                 </div>

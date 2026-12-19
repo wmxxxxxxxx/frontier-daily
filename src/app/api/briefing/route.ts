@@ -165,25 +165,28 @@ export async function GET(req: Request) {
       totalPapers: t.totalPapers,
     }));
 
-  return NextResponse.json({
-    llmConfigured: isLlmConfigured(),
-    availableDates,
-    briefing: briefingRow
-      ? {
-          briefingDate: briefingRow.briefingDate,
-          headlineZh: briefingRow.headlineZh,
-          highlights: safeJsonParse(briefingRow.highlightsJson, []),
-          stats: safeJsonParse(briefingRow.statsJson, {}),
-          generatedByLlm: Boolean(briefingRow.generatedByLlm),
-          updatedAt: briefingRow.updatedAt,
-        }
-      : null,
-    breakouts,
-    topModels,
-    topPapers,
-    topRepos,
-    communityPosts,
-    topTrends,
-    sync: getLatestSyncStatus(),
-  });
+  return NextResponse.json(
+    {
+      llmConfigured: isLlmConfigured(),
+      availableDates,
+      briefing: briefingRow
+        ? {
+            briefingDate: briefingRow.briefingDate,
+            headlineZh: briefingRow.headlineZh,
+            highlights: safeJsonParse(briefingRow.highlightsJson, []),
+            stats: safeJsonParse(briefingRow.statsJson, {}),
+            generatedByLlm: Boolean(briefingRow.generatedByLlm),
+            updatedAt: briefingRow.updatedAt,
+          }
+        : null,
+      breakouts,
+      topModels,
+      topPapers,
+      topRepos,
+      communityPosts,
+      topTrends,
+      sync: getLatestSyncStatus(),
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

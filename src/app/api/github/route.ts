@@ -122,13 +122,16 @@ export async function GET(req: Request) {
       sparkline: (sparkMap.get(r.repoId) || []).slice(-14),
     }));
 
-  return NextResponse.json({
-    window,
-    snapshotDate: latestSnap.d,
-    source: rows[0]?.source || null,
-    languages: Array.from(langCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, count]) => ({ name, count })),
-    items,
-  });
+  return NextResponse.json(
+    {
+      window,
+      snapshotDate: latestSnap.d,
+      source: rows[0]?.source || null,
+      languages: Array.from(langCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, count]) => ({ name, count })),
+      items,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

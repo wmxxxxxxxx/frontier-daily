@@ -103,11 +103,14 @@ export async function GET(req: Request) {
         }))
     : [];
 
-  return NextResponse.json({
-    source,
-    window,
-    sourceCounts,
-    clusters,
-    items,
-  });
+  return NextResponse.json(
+    {
+      source,
+      window,
+      sourceCounts,
+      clusters,
+      items,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

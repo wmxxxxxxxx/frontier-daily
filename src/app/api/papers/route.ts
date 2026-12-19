@@ -83,13 +83,16 @@ export async function GET(req: Request) {
     })
     .slice(0, 60);
 
-  return NextResponse.json({
-    window,
-    total: filtered.length,
-    availableTags: Array.from(allTags.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 12)
-      .map(([tag, count]) => ({ tag, count })),
-    items: filtered,
-  });
+  return NextResponse.json(
+    {
+      window,
+      total: filtered.length,
+      availableTags: Array.from(allTags.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([tag, count]) => ({ tag, count })),
+      items: filtered,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
