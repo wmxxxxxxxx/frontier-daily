@@ -130,7 +130,6 @@ export function createAnalysisSseResponse(params: {
               promptTokens: cached.promptTokens,
               completionTokens: cached.completionTokens,
             });
-            controller.close();
             return;
           }
         }
@@ -148,7 +147,9 @@ export function createAnalysisSseResponse(params: {
           taskType: prompt.taskType,
           maxTokens: 4096,
         })) {
-          if (chunk.type === "delta") {
+          if (chunk.type === "thinking") {
+            send("thinking", { chars: chunk.chars });
+          } else if (chunk.type === "delta") {
             send("delta", { text: chunk.text });
           } else if (chunk.type === "done") {
             if (chunk.content.trim().length > 0) {
@@ -178,7 +179,9 @@ export function createAnalysisSseResponse(params: {
           message: err instanceof Error ? err.message : "AI 解析失败",
         });
       } finally {
-        controller.close();
+        try {
+          controller.close();
+        } catch {}
       }
     },
   });

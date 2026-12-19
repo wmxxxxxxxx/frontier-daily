@@ -256,6 +256,7 @@ export async function* streamChatCompletion(params: {
   maxTokens?: number;
   temperature?: number;
 }): AsyncGenerator<
+  | { type: "thinking"; chars: number }
   | { type: "delta"; text: string }
   | { type: "done"; content: string; usage: TokenUsage; provider: string; model: string }
 > {
@@ -326,6 +327,8 @@ export async function* streamChatCompletion(params: {
   const decoder = new TextDecoder();
   let buffer = "";
   let fullContent = "";
+  let reasoningChars = 0;
+  let lastReportedReasoning = 0;
   let usage: TokenUsage = {
     promptTokens: 0,
     completionTokens: 0,
@@ -354,6 +357,14 @@ export async function* streamChatCompletion(params: {
               total_tokens?: number;
             };
           };
+          const reasoningDelta = parsed.choices?.[0]?.delta?.reasoning_content;
+          if (reasoningDelta) {
+            reasoningChars += reasoningDelta.length;
+            if (reasoningChars - lastReportedReasoning >= 80) {
+              lastReportedReasoning = reasoningChars;
+              yield { type: "thinking", chars: reasoningChars };
+            }
+          }
           const deltaText = parsed.choices?.[0]?.delta?.content;
           if (deltaText) {
             fullContent += deltaText;

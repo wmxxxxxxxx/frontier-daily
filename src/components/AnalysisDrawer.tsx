@@ -28,6 +28,7 @@ interface StreamMeta {
 export function AnalysisDrawer() {
   const { analysisRequest, closeAnalysis, openSettings, triggerRefresh } = useUi();
   const [content, setContent] = useState("");
+  const [thinkingChars, setThinkingChars] = useState(0);
   const [status, setStatus] = useState<"idle" | "loading" | "streaming" | "done" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [meta, setMeta] = useState<StreamMeta | null>(null);
@@ -46,6 +47,7 @@ export function AnalysisDrawer() {
 
       setActiveMode(mode);
       setContent("");
+      setThinkingChars(0);
       setErrorMsg("");
       setMeta(null);
       setStatus("loading");
@@ -105,7 +107,11 @@ export function AnalysisDrawer() {
               if (eventName === "meta") {
                 setMeta((prev) => ({ ...prev, ...payload }));
                 setStatus("streaming");
+              } else if (eventName === "thinking" && typeof payload.chars === "number") {
+                setThinkingChars(payload.chars);
+                setStatus("streaming");
               } else if (eventName === "delta" && payload.text) {
+                setThinkingChars(0);
                 setContent((prev) => prev + payload.text);
                 setStatus("streaming");
               } else if (eventName === "done") {
@@ -189,7 +195,11 @@ export function AnalysisDrawer() {
               {(status === "loading" || status === "streaming") && (
                 <span className="inline-flex items-center gap-1 text-xs text-ink-subtle">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  {status === "loading" ? "正在准备上下文..." : "正在流式生成..."}
+                  {status === "loading"
+                    ? "正在准备上下文..."
+                    : !content && thinkingChars > 0
+                      ? `深度思考中（${thinkingChars} 字）...`
+                      : "正在流式生成..."}
                 </span>
               )}
             </div>
@@ -297,8 +307,14 @@ export function AnalysisDrawer() {
                 </button>
               </div>
             </div>
-          ) : !content && status === "loading" ? (
+          ) : !content && (status === "loading" || status === "streaming") ? (
             <div className="space-y-3 py-4">
+              {thinkingChars > 0 && (
+                <div className="mb-4 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent-soft px-3 py-2 text-xs text-accent">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>模型正在深度思考中（已思考 {thinkingChars} 字），完成后将立即输出正文...</span>
+                </div>
+              )}
               <div className="h-4 w-1/3 animate-pulse rounded bg-surface-subtle" />
               <div className="h-3 w-full animate-pulse rounded bg-surface-subtle" />
               <div className="h-3 w-11/12 animate-pulse rounded bg-surface-subtle" />
