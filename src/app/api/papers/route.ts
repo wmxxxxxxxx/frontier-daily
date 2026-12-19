@@ -8,7 +8,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const db = getDb();
   const url = new URL(req.url);
-  const window = url.searchParams.get("window") || "7d"; // 1d | 7d | 30d
+  const rawWin = url.searchParams.get("window") || "7d"; // 1d | 7d | 30d
+  const window = rawWin === "1d" || rawWin === "30d" ? rawWin : "7d";
+  const rawSort = url.searchParams.get("sort") || "heat";
+  const sort =
+    rawSort === "latest" || rawSort === "upvotes" || rawSort === "stars"
+      ? rawSort
+      : "heat";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
   const tagFilter = (url.searchParams.get("tag") || "").trim().toLowerCase();
 
@@ -85,11 +91,24 @@ export async function GET(req: Request) {
         p.tags.some((t) => t.toLowerCase().includes(q))
       );
     })
+    .sort((a, b) => {
+      if (sort === "latest") {
+        return b.publishedAt.localeCompare(a.publishedAt) || b.heatScore - a.heatScore;
+      }
+      if (sort === "upvotes") {
+        return b.upvotes - a.upvotes || b.heatScore - a.heatScore;
+      }
+      if (sort === "stars") {
+        return b.githubStars - a.githubStars || b.heatScore - a.heatScore;
+      }
+      return b.heatScore - a.heatScore;
+    })
     .slice(0, 60);
 
   return NextResponse.json(
     {
       window,
+      sort,
       total: filtered.length,
       availableTags: Array.from(allTags.entries())
         .sort((a, b) => b[1] - a[1])

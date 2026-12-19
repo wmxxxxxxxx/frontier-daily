@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { Sparkles, ExternalLink, Search, GitFork, Star } from "lucide-react";
+import { Sparkles, ExternalLink, Search, GitFork, Star, ArrowDownWideNarrow } from "lucide-react";
 import { useUi } from "@/components/UiContext";
 import { formatCompactNumber, LANGUAGE_COLORS } from "@/lib/utils";
 
@@ -32,6 +32,14 @@ const WINDOW_LABELS: Record<"1d" | "7d" | "30d", string> = {
   "7d": "近 1 周",
   "30d": "近 1 月",
 };
+
+type RepoSort = "trending" | "stars_delta" | "total_stars";
+
+const SORT_OPTIONS: Array<{ id: RepoSort; label: string }> = [
+  { id: "trending", label: "Trending 综合" },
+  { id: "stars_delta", label: "新增 Star" },
+  { id: "total_stars", label: "总 Star" },
+];
 
 function MiniSparkline({
   points,
@@ -149,6 +157,7 @@ function MiniSparkline({
 export default function GithubPage() {
   const { openAnalysis, refreshTick } = useUi();
   const [windowKey, setWindowKey] = useState<"1d" | "7d" | "30d">("7d");
+  const [sort, setSort] = useState<RepoSort>("trending");
   const [lang, setLang] = useState("");
   const [hideLists, setHideLists] = useState(true);
   const [search, setSearch] = useState("");
@@ -162,6 +171,7 @@ export default function GithubPage() {
     try {
       const qs = new URLSearchParams({
         window: windowKey,
+        sort,
         lang,
         hideLists: hideLists ? "1" : "0",
         q: search.trim(),
@@ -174,7 +184,7 @@ export default function GithubPage() {
     } catch {} finally {
       setLoading(false);
     }
-  }, [windowKey, lang, hideLists, search]);
+  }, [windowKey, sort, lang, hideLists, search]);
 
   useEffect(() => {
     load();
@@ -215,6 +225,25 @@ export default function GithubPage() {
                 {WINDOW_LABELS[w]}
               </button>
             ))}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <ArrowDownWideNarrow className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+            <div className="flex rounded-lg border border-border bg-canvas p-0.5">
+              {SORT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => setSort(opt.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                    sort === opt.id
+                      ? "bg-surface text-accent shadow-sm"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <select
@@ -264,7 +293,7 @@ export default function GithubPage() {
             暂无符合条件的项目，可尝试取消勾选「隐藏合集类仓库」或切换时间粒度。
           </div>
         ) : (
-          items.map((r) => (
+          items.map((r, idx) => (
             <article
               key={r.repoId}
               className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-surface p-4 transition hover:border-ink-subtle/50 sm:flex-row sm:items-center sm:p-5"
@@ -272,8 +301,13 @@ export default function GithubPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-semibold tabular-nums text-ink-subtle">
-                    #{r.rank}
+                    #{sort === "trending" ? r.rank : idx + 1}
                   </span>
+                  {sort !== "trending" && (
+                    <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-subtle">
+                      Trending #{r.rank}
+                    </span>
+                  )}
                   <a
                     href={r.url}
                     target="_blank"

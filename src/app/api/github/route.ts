@@ -10,6 +10,11 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const rawWin = url.searchParams.get("window") || "7d";
   const window = rawWin === "1d" || rawWin === "30d" ? rawWin : "7d";
+  const rawSort = url.searchParams.get("sort") || "trending";
+  const sort =
+    rawSort === "stars_delta" || rawSort === "total_stars"
+      ? rawSort
+      : "trending";
   const langFilter = (url.searchParams.get("lang") || "").trim();
   const hideLists = url.searchParams.get("hideLists") !== "0";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
@@ -143,11 +148,21 @@ export async function GET(req: Request) {
         return pts;
       })(),
       sparklineEstimated: (sparkMap.get(r.repoId) || []).length < 2 && r.starsDelta > 0,
-    }));
+    }))
+    .sort((a, b) => {
+      if (sort === "stars_delta") {
+        return b.starsDelta - a.starsDelta || a.rank - b.rank;
+      }
+      if (sort === "total_stars") {
+        return b.totalStars - a.totalStars || a.rank - b.rank;
+      }
+      return a.rank - b.rank;
+    });
 
   return NextResponse.json(
     {
       window,
+      sort,
       snapshotDate: latestSnap.d,
       source: rows[0]?.source || null,
       languages: Array.from(langCounts.entries())

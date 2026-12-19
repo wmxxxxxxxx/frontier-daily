@@ -21,6 +21,7 @@ import {
   ChevronUp,
   Code2,
   BookOpen,
+  ArrowDownWideNarrow,
 } from "lucide-react";
 import { useUi } from "@/components/UiContext";
 import { formatCompactNumber } from "@/lib/utils";
@@ -76,6 +77,15 @@ interface PaperItem {
   cachedModes: string[];
 }
 
+type PaperSort = "heat" | "latest" | "upvotes" | "stars";
+
+const PAPER_SORT_OPTIONS: Array<{ id: PaperSort; label: string }> = [
+  { id: "heat", label: "综合热度" },
+  { id: "latest", label: "最新发表" },
+  { id: "upvotes", label: "HF 点赞" },
+  { id: "stars", label: "代码 Star" },
+];
+
 export default function PapersPage() {
   const { openAnalysis, refreshTick, darkMode } = useUi();
 
@@ -91,6 +101,7 @@ export default function PapersPage() {
 
   // Hot Papers State
   const [paperWin, setPaperWin] = useState<"1d" | "7d" | "30d">("7d");
+  const [paperSort, setPaperSort] = useState<PaperSort>("heat");
   const [tag, setTag] = useState("");
   const [search, setSearch] = useState("");
   const [papers, setPapers] = useState<PaperItem[]>([]);
@@ -130,6 +141,7 @@ export default function PapersPage() {
     try {
       const qs = new URLSearchParams({
         window: paperWin,
+        sort: paperSort,
         tag,
         q: search.trim(),
       });
@@ -140,7 +152,7 @@ export default function PapersPage() {
     } catch {} finally {
       setLoadingPapers(false);
     }
-  }, [paperWin, tag, search]);
+  }, [paperWin, paperSort, tag, search]);
 
   useEffect(() => {
     loadTrends();
@@ -527,6 +539,24 @@ export default function PapersPage() {
                   {w.label}
                 </button>
               ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ArrowDownWideNarrow className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+              <div className="flex rounded-lg border border-border bg-surface p-0.5">
+                {PAPER_SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => setPaperSort(opt.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      paperSort === opt.id
+                        ? "bg-accent text-white"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
