@@ -7,6 +7,7 @@ interface ModelComboboxProps {
   value: string;
   onChange: (next: string) => void;
   options: string[];
+  hints?: Record<string, string>;
   placeholder?: string;
   ariaLabel?: string;
 }
@@ -15,6 +16,7 @@ export function ModelCombobox({
   value,
   onChange,
   options,
+  hints,
   placeholder = "选择或输入模型 ID...",
   ariaLabel = "选择模型",
 }: ModelComboboxProps) {
@@ -104,6 +106,12 @@ export function ModelCombobox({
         </button>
       </div>
 
+      {hints?.[value] && (
+        <p className="mt-1 truncate text-[10px] text-ink-subtle" title={hints[value]}>
+          {hints[value]}
+        </p>
+      )}
+
       {open && (
         <div className="absolute left-0 right-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-xl">
           {visibleOptions.length === 0 ? (
@@ -115,6 +123,7 @@ export function ModelCombobox({
           ) : (
             visibleOptions.map((modelId) => {
               const selected = modelId === value;
+              const hint = hints?.[modelId];
               return (
                 <button
                   key={modelId}
@@ -125,14 +134,23 @@ export function ModelCombobox({
                     setOpen(false);
                     setFilterMode(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-xs transition ${
+                  className={`flex w-full items-start justify-between gap-2 px-3 py-1.5 text-left transition ${
                     selected
-                      ? "bg-accent-soft font-medium text-accent"
+                      ? "bg-accent-soft text-accent"
                       : "text-ink hover:bg-surface-subtle"
                   }`}
                 >
-                  <span className="truncate">{modelId}</span>
-                  {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  <div className="min-w-0">
+                    <div className={`truncate font-mono text-xs ${selected ? "font-medium" : ""}`}>
+                      {modelId}
+                    </div>
+                    {hint && (
+                      <div className="truncate text-[10px] text-ink-subtle">
+                        {hint}
+                      </div>
+                    )}
+                  </div>
+                  {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
                 </button>
               );
             })

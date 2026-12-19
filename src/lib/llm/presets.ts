@@ -49,6 +49,7 @@ export interface ProviderPreset {
   fastOptions: string[];
   smartOptions: string[];
   allModels: string[];
+  modelHints: Record<string, string>;
   note: string;
 }
 
@@ -61,10 +62,43 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     smartModel: "deepseek-v4-pro",
     fastEffort: "none",
     smartEffort: "high",
-    fastOptions: ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
-    smartOptions: ["deepseek-v4-pro", "deepseek-flash", "deepseek-reasoner", "deepseek-chat"],
-    allModels: ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
-    note: "V4 统一架构支持通过 Effort 动态开关思考模式；建议批处理用 deepseek-flash + none，精读用 deepseek-v4-pro + high（deepseek-chat/reasoner 为旧版兼容项）",
+    fastOptions: [
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-0910",
+      "deepseek-chat",
+      "deepseek-reasoner",
+    ],
+    smartOptions: [
+      "deepseek-v4-pro",
+      "deepseek-flash",
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-0910",
+      "deepseek-reasoner",
+      "deepseek-chat",
+    ],
+    allModels: [
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-0910",
+      "deepseek-chat",
+      "deepseek-reasoner",
+    ],
+    modelHints: {
+      "deepseek-flash": "官方动态别名 · 当前指向 DeepSeek-V4.1-Flash-1214",
+      "deepseek-v4-pro": "官方动态别名 · 当前指向 DeepSeek-V4-Pro-0813",
+      "deepseek-v4.1-flash-1214": "固定快照（2026-12-14 版，中转/网关可用）",
+      "deepseek-v4.1-flash-1017": "固定快照（2026-10-17 V4.1 版，中转/网关可用）",
+      "deepseek-v4.1-flash-0910": "固定快照（2026-09-10 V4.1 版，中转/网关可用）",
+      "deepseek-chat": "旧版兼容别名（仅部分中转可用）",
+      "deepseek-reasoner": "旧版兼容别名（仅部分中转可用）",
+    },
+    note: "官方 API 的 deepseek-flash 当前已指向 DeepSeek-V4.1-Flash-1214（滚动别名）；如需区分 V4.1-1017 / 1214 等固定快照，请在支持快照 ID 的中转/网关中选择对应项",
   },
   gemini: {
     id: "gemini",
@@ -101,6 +135,15 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
       "gemini-2.5-pro",
       "gemini-2.5-flash",
     ],
+    modelHints: {
+      "gemini-4-carbon": "Gemini 4 旗舰深度推理",
+      "gemini-4-neon": "Gemini 4 均衡编程与分析",
+      "gemini-4-hydrogen": "Gemini 4 快速日常",
+      "gemini-3.8-flash": "Gemini 3.8 高吞吐批处理",
+      "gemini-3.5-flash-lite": "Gemini 3.5 极速低成本",
+      "gemini-2.5-pro": "Gemini 2.5 上代 Pro",
+      "gemini-2.5-flash": "Gemini 2.5 上代 Flash",
+    },
     note: "支持 Gemini 4 / 3.8 系列与 OpenAI 兼容协议；reasoning_effort 自动映射为 thinking_level（注意 Gemini 4 通常不支持 minimal）",
   },
   openai: {
@@ -150,6 +193,19 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
       "gpt-4.1",
       "gpt-4.1-mini",
     ],
+    modelHints: {
+      "gpt-6.3-astra": "GPT-6.3 旗舰推理与代码",
+      "gpt-6.2-sol": "GPT-6.2 综合均衡",
+      "gpt-6.1-terra": "GPT-6.1 视觉与操作",
+      "gpt-6-luna": "GPT-6 高效批处理",
+      "gpt-5.5-pro": "GPT-5.5 Pro",
+      "gpt-5.5": "GPT-5.5",
+      "gpt-5.4": "GPT-5.4",
+      "gpt-5.4-mini": "GPT-5.4 Mini",
+      "gpt-5.4-nano": "GPT-5.4 Nano",
+      "gpt-4.1": "GPT-4.1",
+      "gpt-4.1-mini": "GPT-4.1 Mini",
+    },
     note: "支持 GPT-6 / GPT-5 系列与 reasoning_effort（GPT-6 Astra 支持 low～max，不支持 none）；也可改 Base URL 接入 OpenRouter 或中转站",
   },
   qwen: {
@@ -184,6 +240,14 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
       "qwen-flash",
       "qwen-turbo-latest",
     ],
+    modelHints: {
+      "qwen3.7-max": "Qwen3.7 旗舰推理",
+      "qwen3.6-plus": "Qwen3.6 综合均衡",
+      "qwen-max": "动态别名 · 当前最新 Max",
+      "qwen-plus": "动态别名 · 当前最新 Plus",
+      "qwen-flash": "高速低成本批处理",
+      "qwen-turbo-latest": "Turbo 轻量版",
+    },
     note: "国内直连低延迟；Effort 自动映射为 enable_thinking 与 reasoning_effort（none 将关闭思考模式）",
   },
   custom: {
@@ -197,6 +261,7 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     fastOptions: [],
     smartOptions: [],
     allModels: [],
+    modelHints: {},
     note: "支持 OpenRouter、硅基流动、vLLM、Ollama 等任意 OpenAI 兼容接口；填写 Base URL 与 Key 后可点击「拉取远程模型列表」",
   },
 };

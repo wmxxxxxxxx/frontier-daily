@@ -392,6 +392,7 @@ export function SettingsModal() {
                     value={fastModel}
                     onChange={setFastModel}
                     options={fastModelList}
+                    hints={activePreset?.modelHints}
                     ariaLabel="批处理轻量模型"
                     placeholder="选择或输入轻量模型 ID..."
                   />
@@ -423,6 +424,7 @@ export function SettingsModal() {
                     value={smartModel}
                     onChange={setSmartModel}
                     options={smartModelList}
+                    hints={activePreset?.modelHints}
                     ariaLabel="深度精读模型"
                     placeholder="选择或输入深度模型 ID..."
                   />

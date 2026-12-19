@@ -462,15 +462,19 @@ export async function testLlmConnection(override?: {
       };
     }
     const json = (await res.json()) as {
+      model?: string;
+      system_fingerprint?: string;
       choices?: Array<{ message?: { content?: string } }>;
     };
     const reply = (json.choices?.[0]?.message?.content || "").trim();
+    const resolvedModel = json.model || model;
+    const fpNote = json.system_fingerprint ? ` · fp:${json.system_fingerprint}` : "";
     const effortNote = effort !== "default" ? `，effort=${effort}` : "";
     return {
       ok: true,
       latencyMs,
-      model,
-      message: `连接成功（${latencyMs}ms${effortNote}），响应：${reply || "OK"}`,
+      model: resolvedModel,
+      message: `连接成功（${latencyMs}ms${effortNote}），实际返回模型：${resolvedModel}${fpNote}，响应：${reply || "OK"}`,
     };
   } catch (err) {
     return {
