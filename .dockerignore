@@ -8,4 +8,5 @@ data
 *.db-shm
 *.db-wal
 README.md
+docs
 .DS_Store
