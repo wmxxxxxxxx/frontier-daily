@@ -9,7 +9,6 @@ import {
   COMMUNITY_TOP5_SYSTEM,
 } from "@/lib/llm/prompts";
 import {
-  daysAgoDateStr,
   fetchWithTimeout,
   todayDateStr,
   truncateText,
@@ -54,43 +53,81 @@ const V2EX_TECH_NODES = new Set([
   "security",
 ]);
 
-async function fetchHnTop(): Promise<RawCommunityPost[]> {
-  const sinceSec = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
-  const url = `https://hn.algolia.com/api/v1/search?tags=story&numericFilters=created_at_i>${sinceSec},points>=60&hitsPerPage=30`;
+function normalizeIsoDate(raw?: string | null): string {
+  if (raw) {
+    const ts = Date.parse(raw);
+    if (!Number.isNaN(ts)) return new Date(ts).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+interface HnAlgoliaHit {
+  objectID: string;
+  title?: string;
+  url?: string;
+  author?: string;
+  points?: number;
+  num_comments?: number;
+  created_at?: string;
+}
+
+async function fetchHnRange(
+  sinceSec: number,
+  minPoints: number,
+  hitsPerPage: number,
+  limit: number
+): Promise<HnAlgoliaHit[]> {
+  const url = `https://hn.algolia.com/api/v1/search?tags=story&numericFilters=created_at_i>${sinceSec},points>=${minPoints}&hitsPerPage=${hitsPerPage}`;
   const res = await fetchWithTimeout(url, { timeoutMs: 15000 });
   if (!res.ok) throw new Error(`HN Algolia HTTP ${res.status}`);
-  const data = (await res.json()) as {
-    hits?: Array<{
-      objectID: string;
-      title?: string;
-      url?: string;
-      author?: string;
-      points?: number;
-      num_comments?: number;
-      created_at?: string;
-    }>;
-  };
+  const data = (await res.json()) as { hits?: HnAlgoliaHit[] };
   return (data.hits || [])
     .filter((h) => h.objectID && h.title)
     .sort((a, b) => (b.points ?? 0) - (a.points ?? 0))
-    .slice(0, 20)
-    .map((h) => {
-      const discussionUrl = `https://news.ycombinator.com/item?id=${h.objectID}`;
-      return {
-        id: `hn:${h.objectID}`,
-        source: "hn" as const,
-        externalId: String(h.objectID),
-        title: h.title!.trim(),
-        url: h.url || discussionUrl,
-        discussionUrl,
-        author: h.author || "",
-        nodeOrTag: "Hacker News",
-        score: h.points ?? 0,
-        commentsCount: h.num_comments ?? 0,
-        publishedAt: h.created_at || new Date().toISOString(),
-        isChineseSource: false,
-      };
-    });
+    .slice(0, limit);
+}
+
+async function fetchHnTop(): Promise<RawCommunityPost[]> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const [recentRes, weekRes] = await Promise.allSettled([
+    fetchHnRange(nowSec - 24 * 3600, 40, 20, 15),
+    fetchHnRange(nowSec - 7 * 24 * 3600, 200, 25, 15),
+  ]);
+
+  if (recentRes.status === "rejected" && weekRes.status === "rejected") {
+    throw recentRes.reason instanceof Error
+      ? recentRes.reason
+      : new Error(String(recentRes.reason));
+  }
+
+  const seen = new Set<string>();
+  const combined: HnAlgoliaHit[] = [];
+  for (const res of [recentRes, weekRes]) {
+    if (res.status !== "fulfilled") continue;
+    for (const h of res.value) {
+      if (seen.has(h.objectID)) continue;
+      seen.add(h.objectID);
+      combined.push(h);
+    }
+  }
+
+  return combined.map((h) => {
+    const discussionUrl = `https://news.ycombinator.com/item?id=${h.objectID}`;
+    return {
+      id: `hn:${h.objectID}`,
+      source: "hn" as const,
+      externalId: String(h.objectID),
+      title: h.title!.trim(),
+      url: h.url || discussionUrl,
+      discussionUrl,
+      author: h.author || "",
+      nodeOrTag: "Hacker News",
+      score: h.points ?? 0,
+      commentsCount: h.num_comments ?? 0,
+      publishedAt: normalizeIsoDate(h.created_at),
+      isChineseSource: false,
+    };
+  });
 }
 
 async function fetchLobsters(): Promise<RawCommunityPost[]> {
@@ -111,7 +148,7 @@ async function fetchLobsters(): Promise<RawCommunityPost[]> {
   }>;
   return list
     .filter((i) => i.short_id && i.title && (i.score ?? 0) >= 8)
-    .slice(0, 10)
+    .slice(0, 15)
     .map((i) => {
       const discussionUrl =
         i.comments_url || `https://lobste.rs/s/${i.short_id}`;
@@ -126,7 +163,7 @@ async function fetchLobsters(): Promise<RawCommunityPost[]> {
         nodeOrTag: (i.tags || []).slice(0, 2).join(", "),
         score: i.score ?? 0,
         commentsCount: i.comment_count ?? 0,
-        publishedAt: i.created_at || new Date().toISOString(),
+        publishedAt: normalizeIsoDate(i.created_at),
         isChineseSource: false,
       };
     });
@@ -163,8 +200,8 @@ async function fetchV2ex(): Promise<RawCommunityPost[]> {
         score: i.replies ?? 0,
         commentsCount: i.replies ?? 0,
         publishedAt: i.created
-          ? new Date(i.created * 1000).toISOString()
-          : new Date().toISOString(),
+          ? normalizeIsoDate(new Date(i.created * 1000).toISOString())
+          : normalizeIsoDate(null),
         isChineseSource: true,
       };
     });
@@ -219,7 +256,7 @@ function parseDiscourseTopicsJson(
         nodeOrTag: (t.tags || []).slice(0, 2).join(", ") || "Linux.do",
         score: t.like_count ?? Math.min(300, Math.round((t.views ?? 0) / 10)),
         commentsCount: Math.max(0, (t.posts_count ?? 1) - 1),
-        publishedAt: t.created_at || new Date().toISOString(),
+        publishedAt: normalizeIsoDate(t.created_at),
         isChineseSource: true,
       };
     });
@@ -244,7 +281,6 @@ function parseLinuxDoRss(xml: string): RawCommunityPost[] {
       $(el).find("dc\\:creator, creator, author name, author").first().text().trim() || "";
     const category = $(el).find("category").first().text().trim() || "Linux.do";
     const pubDateRaw = $(el).find("pubDate, updated, published").first().text().trim();
-    const parsedTs = pubDateRaw ? Date.parse(pubDateRaw) : NaN;
     posts.push({
       id: `linuxdo:${externalId}`,
       source: "linuxdo",
@@ -256,9 +292,7 @@ function parseLinuxDoRss(xml: string): RawCommunityPost[] {
       nodeOrTag: category.slice(0, 32),
       score: 10,
       commentsCount: 0,
-      publishedAt: Number.isNaN(parsedTs)
-        ? new Date().toISOString()
-        : new Date(parsedTs).toISOString(),
+      publishedAt: normalizeIsoDate(pubDateRaw),
       isChineseSource: true,
     });
   });
@@ -606,6 +640,7 @@ export async function collectCommunity(): Promise<{
         .set({
           score: p.score,
           commentsCount: p.commentsCount,
+          publishedAt: p.publishedAt,
         })
         .where(eq(schema.communityPosts.id, p.id))
         .run();
@@ -789,17 +824,39 @@ export async function collectCommunity(): Promise<{
     }
   }
 
-  // Layer 1.5: Cross-platform topic clustering (single fast LLM call or zero-token URL/ID fallback)
-  const cutoff72h = daysAgoDateStr(4);
-  const recentForCluster = db
+  // Layer 1.5: Cross-platform topic clustering (balanced 24h + 7d pool, up to 32 posts)
+  const nowMs = Date.now();
+  const cutoff24hMs = nowMs - 24 * 3600 * 1000;
+  const cutoff7dMs = nowMs - 7 * 24 * 3600 * 1000;
+  const pool7d = db
     .select()
     .from(schema.communityPosts)
     .orderBy(desc(schema.communityPosts.fetchedAt))
-    .limit(60)
+    .limit(100)
     .all()
-    .filter((p) => p.publishedAt.slice(0, 10) >= cutoff72h)
-    .sort((a, b) => heatValue(b) - heatValue(a))
-    .slice(0, 32);
+    .map((p) => {
+      const pubTs = Date.parse(p.publishedAt);
+      const fetchTs = Date.parse(p.fetchedAt);
+      const ts = !Number.isNaN(pubTs)
+        ? pubTs
+        : !Number.isNaN(fetchTs)
+          ? fetchTs
+          : 0;
+      return { post: p, ts };
+    })
+    .filter((x) => x.ts >= cutoff7dMs);
+
+  const in24h = pool7d
+    .filter((x) => x.ts >= cutoff24hMs)
+    .sort((a, b) => heatValue(b.post) - heatValue(a.post))
+    .slice(0, 18)
+    .map((x) => x.post);
+  const olderIn7d = pool7d
+    .filter((x) => x.ts < cutoff24hMs)
+    .sort((a, b) => heatValue(b.post) - heatValue(a.post))
+    .slice(0, 14)
+    .map((x) => x.post);
+  const recentForCluster = [...in24h, ...olderIn7d].slice(0, 32);
 
   const postById = new Map(recentForCluster.map((p) => [p.id, p]));
   let builtClusters: Array<{

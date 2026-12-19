@@ -1,11 +1,34 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { getLatestSyncStatus } from "@/lib/collectors/orchestrator";
 import { isLlmConfigured } from "@/lib/llm/config";
 import { safeJsonParse } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+
+function getTopModelsByTrack(db: ReturnType<typeof getDb>, track: string) {
+  const latestSnap = db
+    .select({ d: schema.modelRankings.snapshotDate })
+    .from(schema.modelRankings)
+    .where(eq(schema.modelRankings.track, track))
+    .orderBy(desc(schema.modelRankings.snapshotDate))
+    .get();
+
+  if (!latestSnap) return [];
+  return db
+    .select()
+    .from(schema.modelRankings)
+    .where(
+      and(
+        eq(schema.modelRankings.track, track),
+        eq(schema.modelRankings.snapshotDate, latestSnap.d)
+      )
+    )
+    .orderBy(schema.modelRankings.rank)
+    .limit(5)
+    .all();
+}
 
 export async function GET(req: Request) {
   const db = getDb();
@@ -32,24 +55,34 @@ export async function GET(req: Request) {
         .orderBy(desc(schema.dailyBriefings.briefingDate))
         .get();
 
-  // Top previews across all 4 dimensions
-  const latestTextSnap = db
-    .select({ d: schema.modelRankings.snapshotDate })
-    .from(schema.modelRankings)
-    .where(eq(schema.modelRankings.track, "text"))
-    .orderBy(desc(schema.modelRankings.snapshotDate))
-    .get();
+  // Top previews across all 4 dimensions (prefer coding/agent leaderboards)
+  const sweBenchTop = getTopModelsByTrack(db, "swe_bench");
+  const codingTop = getTopModelsByTrack(db, "coding");
+  const agentTop = getTopModelsByTrack(db, "agent");
 
-  const topModels = latestTextSnap
-    ? db
-        .select()
-        .from(schema.modelRankings)
-        .where(eq(schema.modelRankings.track, "text"))
-        .orderBy(desc(schema.modelRankings.snapshotDate), schema.modelRankings.rank)
-        .all()
-        .filter((r) => r.snapshotDate === latestTextSnap.d)
-        .slice(0, 5)
-    : [];
+  const topModelsTrack: "coding" | "swe_bench" | "agent" | "text" =
+    codingTop.length > 0
+      ? "coding"
+      : sweBenchTop.length > 0
+        ? "swe_bench"
+        : agentTop.length > 0
+          ? "agent"
+          : "text";
+
+  const topModels =
+    topModelsTrack === "coding"
+      ? codingTop
+      : topModelsTrack === "swe_bench"
+        ? sweBenchTop
+        : topModelsTrack === "agent"
+          ? agentTop
+          : getTopModelsByTrack(db, "text");
+
+  const topCodingModels = {
+    coding: codingTop,
+    swe_bench: sweBenchTop,
+    agent: agentTop,
+  };
 
   const breakouts = db
     .select()
@@ -181,6 +214,8 @@ export async function GET(req: Request) {
         : null,
       breakouts,
       topModels,
+      topModelsTrack,
+      topCodingModels,
       topPapers,
       topRepos,
       communityPosts,

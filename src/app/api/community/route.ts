@@ -1,18 +1,39 @@
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { daysAgoDateStr, safeJsonParse } from "@/lib/utils";
+import { safeJsonParse } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+
+function parsePostTimestamp(publishedAt: string, fetchedAt: string): number {
+  const pubTs = Date.parse(publishedAt);
+  if (!Number.isNaN(pubTs)) return pubTs;
+  const fetchTs = Date.parse(fetchedAt);
+  if (!Number.isNaN(fetchTs)) return fetchTs;
+  return 0;
+}
+
+function clusterHeatValue(p: {
+  source: string;
+  score: number;
+  commentsCount: number;
+}): number {
+  if (p.source === "lobsters") return p.score * 6 + p.commentsCount * 5;
+  if (p.source === "v2ex") return p.commentsCount * 4;
+  if (p.source === "linuxdo") return p.commentsCount * 3 + Math.min(200, p.score);
+  return p.score + p.commentsCount * 2;
+}
 
 export async function GET(req: Request) {
   const db = getDb();
   const url = new URL(req.url);
   const source = url.searchParams.get("source") || "all";
-  const window = url.searchParams.get("window") || "7d"; // 24h | 7d
+  const window = url.searchParams.get("window") === "24h" ? "24h" : "7d";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
-  const cutoff = window === "24h" ? daysAgoDateStr(2) : daysAgoDateStr(8);
+  const nowMs = Date.now();
+  const cutoff24hMs = nowMs - 24 * 60 * 60 * 1000;
+  const cutoff7dMs = nowMs - 7 * 24 * 60 * 60 * 1000;
 
   const analyses = new Set(
     db
@@ -37,11 +58,34 @@ export async function GET(req: Request) {
     linuxdo: 0,
   };
 
-  const recentPosts = allPosts.filter((p) => p.publishedAt.slice(0, 10) >= cutoff);
+  const sourceCounts7d: Record<string, number> = {
+    all: 0,
+    hn: 0,
+    lobsters: 0,
+    v2ex: 0,
+    linuxdo: 0,
+  };
+
+  const posts7d = allPosts.filter(
+    (p) => parsePostTimestamp(p.publishedAt, p.fetchedAt) >= cutoff7dMs
+  );
+  for (const p of posts7d) {
+    sourceCounts7d.all++;
+    sourceCounts7d[p.source] = (sourceCounts7d[p.source] || 0) + 1;
+  }
+
+  const recentPosts =
+    window === "24h"
+      ? posts7d.filter(
+          (p) => parsePostTimestamp(p.publishedAt, p.fetchedAt) >= cutoff24hMs
+        )
+      : posts7d;
   for (const p of recentPosts) {
     sourceCounts.all++;
     sourceCounts[p.source] = (sourceCounts[p.source] || 0) + 1;
   }
+
+  const recentPostMap = new Map(recentPosts.map((p) => [p.id, p]));
 
   const items = recentPosts
     .filter((p) => source === "all" || p.source === source)
@@ -97,15 +141,21 @@ export async function GET(req: Request) {
         .orderBy(desc(schema.communityClusters.totalHeat))
         .all()
         .map((c) => {
-          const parsedSources = safeJsonParse<string[]>(c.sourcesJson, []);
+          const postIds = safeJsonParse<string[]>(c.postIdsJson, []);
+          const filteredPostIds = postIds.filter((id) => recentPostMap.has(id));
+          if (filteredPostIds.length === 0) return null;
+          const matchedPosts = filteredPostIds.map((id) => recentPostMap.get(id)!);
+          const sources = Array.from(new Set(matchedPosts.map((p) => p.source)));
           const legacyArr = safeJsonParse<string[]>(c.debatePointsJson, []);
+          const parsedSources = safeJsonParse<string[]>(c.sourcesJson, []);
           const isLegacySourceList =
             parsedSources.length === 0 &&
             legacyArr.length > 0 &&
             legacyArr.every((x) => KNOWN_SOURCES.has(x));
-          const sources = isLegacySourceList ? legacyArr : parsedSources;
           const debatePoints = isLegacySourceList ? [] : legacyArr;
-          const postIds = safeJsonParse<string[]>(c.postIdsJson, []);
+          const totalHeat = Math.round(
+            matchedPosts.reduce((sum, p) => sum + clusterHeatValue(p), 0)
+          );
           return {
             id: c.id,
             topicZh: c.topicZh,
@@ -113,10 +163,17 @@ export async function GET(req: Request) {
             sources,
             debatePoints,
             isCrossPlatform: sources.length >= 2,
-            postIds,
-            postCount: postIds.length,
-            totalHeat: c.totalHeat,
+            postIds: filteredPostIds,
+            postCount: filteredPostIds.length,
+            totalHeat,
           };
+        })
+        .filter((c): c is NonNullable<typeof c> => c !== null)
+        .sort((a, b) => {
+          if (a.isCrossPlatform !== b.isCrossPlatform) {
+            return a.isCrossPlatform ? -1 : 1;
+          }
+          return b.totalHeat - a.totalHeat;
         })
     : [];
 
@@ -137,19 +194,19 @@ export async function GET(req: Request) {
     errSegments.find((s) => s.toLowerCase().includes("v2ex")) || null;
 
   const sourceStatus: Record<string, { ok: boolean; message: string | null }> = {
-    hn: { ok: sourceCounts.hn > 0, message: null },
-    lobsters: { ok: sourceCounts.lobsters > 0, message: null },
+    hn: { ok: sourceCounts7d.hn > 0, message: null },
+    lobsters: { ok: sourceCounts7d.lobsters > 0, message: null },
     v2ex: {
-      ok: sourceCounts.v2ex > 0,
+      ok: sourceCounts7d.v2ex > 0,
       message:
-        sourceCounts.v2ex > 0
+        sourceCounts7d.v2ex > 0
           ? null
           : v2exErr || "直连受限，可在 Docker Compose 中配置本地代理访问",
     },
     linuxdo: {
-      ok: sourceCounts.linuxdo > 0,
+      ok: sourceCounts7d.linuxdo > 0,
       message:
-        sourceCounts.linuxdo > 0
+        sourceCounts7d.linuxdo > 0
           ? null
           : linuxdoErr ||
             "尚未拉取到 Linux.do 帖子，可在设置中配置授权 RSS/镜像地址或本地代理",

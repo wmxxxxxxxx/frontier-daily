@@ -17,6 +17,16 @@ import {
 import { useUi } from "@/components/UiContext";
 import { formatCompactNumber, LANGUAGE_COLORS, TRACK_META } from "@/lib/utils";
 
+interface TopModelItem {
+  modelName: string;
+  organization: string;
+  score: number;
+  rank: number;
+  rankDelta: number | null;
+  isOpenSource: number;
+  track?: string;
+}
+
 interface BriefingData {
   llmConfigured: boolean;
   availableDates: string[];
@@ -41,14 +51,13 @@ interface BriefingData {
     score: number;
     headlineZh: string;
   }>;
-  topModels: Array<{
-    modelName: string;
-    organization: string;
-    score: number;
-    rank: number;
-    rankDelta: number | null;
-    isOpenSource: number;
-  }>;
+  topModels: TopModelItem[];
+  topModelsTrack?: "swe_bench" | "coding" | "agent" | "text";
+  topCodingModels?: {
+    swe_bench: TopModelItem[];
+    coding: TopModelItem[];
+    agent: TopModelItem[];
+  };
   topPapers: Array<{
     id: string;
     title: string;
@@ -108,6 +117,7 @@ export default function BriefingPage() {
   const { openAnalysis, refreshTick, triggerRefresh } = useUi();
   const [data, setData] = useState<BriefingData | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
+  const [codingSub, setCodingSub] = useState<"coding" | "swe_bench" | "agent">("coding");
   const [loading, setLoading] = useState(true);
   const [syncingEmpty, setSyncingEmpty] = useState(false);
 
@@ -181,6 +191,46 @@ export default function BriefingPage() {
       </div>
     );
   }
+
+  const CODING_TAB_DEFS: Array<{
+    id: "coding" | "swe_bench" | "agent";
+    label: string;
+    metricLabel: string;
+  }> = [
+    { id: "coding", label: "WebDev", metricLabel: "LMArena ELO" },
+    { id: "swe_bench", label: "SWE-bench", metricLabel: "真实代码库修复率 %" },
+    { id: "agent", label: "Agent", metricLabel: "LMArena ELO" },
+  ];
+
+  const availableCodingTabs = CODING_TAB_DEFS.filter(
+    (tab) => (data.topCodingModels?.[tab.id]?.length ?? 0) > 0
+  );
+
+  const activeCodingSub = availableCodingTabs.some((t) => t.id === codingSub)
+    ? codingSub
+    : availableCodingTabs[0]?.id;
+
+  const activeCodingTabMeta = activeCodingSub
+    ? CODING_TAB_DEFS.find((t) => t.id === activeCodingSub)
+    : undefined;
+
+  const displayedModels =
+    activeCodingSub && (data.topCodingModels?.[activeCodingSub]?.length ?? 0) > 0
+      ? data.topCodingModels![activeCodingSub]
+      : data.topModels;
+
+  const isPercent = activeCodingSub === "swe_bench";
+
+  const featuredBreakout =
+    data.breakouts.find(
+      (b) => b.track === "swe_bench" || b.track === "coding" || b.track === "agent"
+    ) ?? data.breakouts[0];
+
+  const modelsLinkHref = activeCodingSub
+    ? `/models?tab=coding_group&sub=${activeCodingSub}`
+    : data.topModelsTrack === "text"
+      ? "/models?tab=text"
+      : "/models?tab=coding_group&sub=coding";
 
   return (
     <div className="space-y-6">
@@ -277,15 +327,15 @@ export default function BriefingPage() {
 
       {/* 2x2 Dimension Preview Grid */}
       <div className="grid gap-5 md:grid-cols-2">
-        {/* Card 1: Models */}
+        {/* Card 1: Models (Coding & Agent) */}
         <section className="flex flex-col rounded-xl border border-border bg-surface p-5">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-ink">通用对话 / 办公模型 Top 5</h2>
+              <h2 className="text-sm font-semibold text-ink">编程与 Agent Top 5</h2>
             </div>
             <Link
-              href="/models"
+              href={modelsLinkHref}
               className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
             >
               分赛道完整榜
@@ -293,19 +343,50 @@ export default function BriefingPage() {
             </Link>
           </div>
 
-          {data.breakouts.length > 0 && (
+          {availableCodingTabs.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {availableCodingTabs.map((tab) => {
+                  const active = activeCodingSub === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setCodingSub(tab.id)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? "bg-accent text-white"
+                          : "bg-surface-subtle text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeCodingTabMeta && (
+                <span className="text-[11px] text-ink-subtle">
+                  {activeCodingTabMeta.metricLabel}
+                </span>
+              )}
+            </div>
+          )}
+
+          {featuredBreakout && (
             <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                [{TRACK_META[data.breakouts[0].track]?.shortLabel || data.breakouts[0].track}]{" "}
-                {data.breakouts[0].headlineZh}
+                [{TRACK_META[featuredBreakout.track]?.shortLabel || featuredBreakout.track}]{" "}
+                {featuredBreakout.headlineZh}
               </span>
             </div>
           )}
 
           <div className="divide-y divide-border/70">
-            {data.topModels.map((m) => (
-              <div key={m.modelName} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+            {displayedModels.map((m) => (
+              <div
+                key={`${activeCodingSub || data.topModelsTrack || "models"}-${m.rank}-${m.modelName}`}
+                className="flex items-center justify-between gap-3 py-2.5 text-sm"
+              >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="w-5 font-mono text-xs font-semibold tabular-nums text-ink-subtle">
                     {m.rank}
@@ -319,7 +400,7 @@ export default function BriefingPage() {
                   </div>
                 </div>
                 <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-ink">
-                  {m.score.toFixed(1)}
+                  {isPercent ? `${m.score.toFixed(1)}%` : m.score.toFixed(1)}
                 </span>
               </div>
             ))}

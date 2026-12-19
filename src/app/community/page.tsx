@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   ExternalLink,
   MessageSquare,
@@ -72,7 +72,7 @@ export default function CommunityPage() {
   const [source, setSource] = useState("all");
   const [windowKey, setWindowKey] = useState<"24h" | "7d">("7d");
   const [search, setSearch] = useState("");
-  const [activeCluster, setActiveCluster] = useState<ClusterItem | null>(null);
+  const [activeClusterId, setActiveClusterId] = useState<number | null>(null);
   const [items, setItems] = useState<CommunityItem[]>([]);
   const [clusters, setClusters] = useState<ClusterItem[]>([]);
   const [sourceCounts, setSourceCounts] = useState<Record<string, number>>({});
@@ -80,8 +80,14 @@ export default function CommunityPage() {
     Record<string, { ok: boolean; message: string | null }>
   >({});
   const [loading, setLoading] = useState(true);
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     try {
       const qs = new URLSearchParams({
@@ -91,20 +97,31 @@ export default function CommunityPage() {
       });
       const res = await fetch(`/api/community?${qs.toString()}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
       const d = await res.json();
+      if (seq !== reqSeqRef.current) return;
       setItems(d.items || []);
       setClusters(d.clusters || []);
       setSourceCounts(d.sourceCounts || {});
       setSourceStatus(d.sourceStatus || {});
-    } catch {} finally {
-      setLoading(false);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+    } finally {
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [source, windowKey, search]);
 
   useEffect(() => {
     load();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [load, refreshTick]);
+
+  const activeCluster = clusters.find((c) => c.id === activeClusterId) ?? null;
 
   const displayedItems = activeCluster
     ? items.filter((p) => activeCluster.postIds.includes(p.id))
@@ -139,7 +156,7 @@ export default function CommunityPage() {
               return (
                 <button
                   key={c.id}
-                  onClick={() => setActiveCluster(selected ? null : c)}
+                  onClick={() => setActiveClusterId(selected ? null : c.id)}
                   className={`flex flex-col rounded-xl border text-left transition ${
                     isDense ? "p-3.5" : "p-4"
                   } ${
@@ -205,7 +222,7 @@ export default function CommunityPage() {
             当前话题筛选：<span className="font-semibold text-accent">{activeCluster.topicZh}</span>（显示 {displayedItems.length} 条关联讨论）
           </span>
           <button
-            onClick={() => setActiveCluster(null)}
+            onClick={() => setActiveClusterId(null)}
             className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:text-ink"
           >
             <X className="h-3 w-3" />
@@ -315,7 +332,9 @@ export default function CommunityPage() {
           </div>
         ) : displayedItems.length === 0 ? (
           <div className="py-12 text-center text-xs text-ink-subtle">
-            暂无符合条件的社区热帖，可切换至「近 7 天」或清空筛选。
+            {windowKey === "24h"
+              ? "最近 24 小时暂无符合条件的社区热帖，可点击右上角「更新数据」或切换至「近 7 天」。"
+              : "暂无符合条件的社区热帖，可切换至「近 7 天」或清空筛选。"}
           </div>
         ) : (
           displayedItems.map((p) => {

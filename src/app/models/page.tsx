@@ -48,8 +48,8 @@ interface ModelsResp {
 }
 
 const PRIMARY_TABS: Array<{ id: PrimaryTrack; label: string; hint: string }> = [
-  { id: "text", label: "通用对话 / 办公", hint: "日常问答、写作、分析" },
   { id: "coding_group", label: "编程与 Agent", hint: "代码开发与软件工程" },
+  { id: "text", label: "通用对话 / 办公", hint: "日常问答、写作、分析" },
   { id: "vision", label: "视觉理解", hint: "看图、图表、多模态" },
   { id: "text_to_image", label: "图像生成", hint: "文生图模型" },
   { id: "text_to_video", label: "视频生成", hint: "如 Seedance / Veo / Sora" },
@@ -57,12 +57,30 @@ const PRIMARY_TABS: Array<{ id: PrimaryTrack; label: string; hint: string }> = [
 
 export default function ModelsPage() {
   const { refreshTick } = useUi();
-  const [primaryTab, setPrimaryTab] = useState<PrimaryTrack>("text");
-  const [codingSub, setCodingSub] = useState<CodingSubTrack>("swe_bench");
+  const [primaryTab, setPrimaryTab] = useState<PrimaryTrack>("coding_group");
+  const [codingSub, setCodingSub] = useState<CodingSubTrack>("coding");
   const [openSourceOnly, setOpenSourceOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [data, setData] = useState<ModelsResp | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    if (
+      tab === "text" ||
+      tab === "coding_group" ||
+      tab === "vision" ||
+      tab === "text_to_image" ||
+      tab === "text_to_video"
+    ) {
+      setPrimaryTab(tab);
+    }
+    const sub = params.get("sub");
+    if (sub === "swe_bench" || sub === "coding" || sub === "agent") {
+      setCodingSub(sub);
+    }
+  }, []);
 
   const effectiveTrack = primaryTab === "coding_group" ? codingSub : primaryTab;
 
@@ -158,8 +176,8 @@ export default function ModelsPage() {
             <span className="text-xs text-ink-subtle">子榜单：</span>
             {(
               [
-                { id: "swe_bench", label: "SWE-bench Verified（真实代码库修复率）" },
                 { id: "coding", label: "LMArena WebDev" },
+                { id: "swe_bench", label: "SWE-bench Verified（真实代码库修复率）" },
                 { id: "agent", label: "LMArena Agent" },
               ] as const
             ).map((sub) => (
