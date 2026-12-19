@@ -1,0 +1,28 @@
+services:
+  frontier-daily:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    container_name: frontier-daily
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - TZ=Asia/Shanghai
+      - DATABASE_PATH=/app/data/frontier.db
+      - ENABLE_CRON=${ENABLE_CRON:-1}
+      - SYNC_CRON=${SYNC_CRON:-30 7 * * *}
+      # 如需在容器内访问直连受限的海外源（如 V2EX/OpenReview），取消注释并填写你的代理地址：
+      # - HTTP_PROXY=http://host.docker.internal:7890
+      # - HTTPS_PROXY=http://host.docker.internal:7890
+      # - NO_PROXY=localhost,127.0.0.1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

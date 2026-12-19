@@ -1,0 +1,134 @@
+import { NextResponse } from "next/server";
+import { and, desc, eq } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { safeJsonParse } from "@/lib/utils";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const db = getDb();
+  const url = new URL(req.url);
+  const rawWin = url.searchParams.get("window") || "7d";
+  const window = rawWin === "1d" || rawWin === "30d" ? rawWin : "7d";
+  const langFilter = (url.searchParams.get("lang") || "").trim();
+  const hideLists = url.searchParams.get("hideLists") !== "0";
+  const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+
+  const latestSnap = db
+    .select({ d: schema.githubTrendingEntries.snapshotDate })
+    .from(schema.githubTrendingEntries)
+    .where(eq(schema.githubTrendingEntries.window, window))
+    .orderBy(desc(schema.githubTrendingEntries.snapshotDate))
+    .get();
+
+  if (!latestSnap) {
+    return NextResponse.json({
+      window,
+      snapshotDate: null,
+      source: null,
+      languages: [],
+      items: [],
+    });
+  }
+
+  const analyses = new Set(
+    db
+      .select({ targetId: schema.aiAnalyses.targetId })
+      .from(schema.aiAnalyses)
+      .where(eq(schema.aiAnalyses.targetType, "repo"))
+      .all()
+      .map((a) => a.targetId)
+  );
+
+  const rows = db
+    .select({
+      repoId: schema.githubTrendingEntries.repoId,
+      rank: schema.githubTrendingEntries.rank,
+      starsDelta: schema.githubTrendingEntries.starsDelta,
+      totalStars: schema.githubTrendingEntries.totalStars,
+      source: schema.githubTrendingEntries.source,
+      owner: schema.githubRepos.owner,
+      name: schema.githubRepos.name,
+      url: schema.githubRepos.url,
+      description: schema.githubRepos.description,
+      descriptionZh: schema.githubRepos.descriptionZh,
+      language: schema.githubRepos.language,
+      topicsJson: schema.githubRepos.topicsJson,
+      tagsJson: schema.githubRepos.tagsJson,
+      license: schema.githubRepos.license,
+      forks: schema.githubRepos.forks,
+      isCuratedList: schema.githubRepos.isCuratedList,
+    })
+    .from(schema.githubTrendingEntries)
+    .innerJoin(
+      schema.githubRepos,
+      eq(schema.githubTrendingEntries.repoId, schema.githubRepos.id)
+    )
+    .where(
+      and(
+        eq(schema.githubTrendingEntries.window, window),
+        eq(schema.githubTrendingEntries.snapshotDate, latestSnap.d)
+      )
+    )
+    .orderBy(schema.githubTrendingEntries.rank)
+    .all();
+
+  const langCounts = new Map<string, number>();
+  for (const r of rows) {
+    if (r.language) langCounts.set(r.language, (langCounts.get(r.language) || 0) + 1);
+  }
+
+  // Load star history snapshots for mini sparklines
+  const snapshots = db
+    .select()
+    .from(schema.repoStarSnapshots)
+    .orderBy(schema.repoStarSnapshots.snapshotDate)
+    .all();
+  const sparkMap = new Map<string, Array<{ date: string; stars: number }>>();
+  for (const s of snapshots) {
+    const arr = sparkMap.get(s.repoId) || [];
+    arr.push({ date: s.snapshotDate, stars: s.totalStars });
+    sparkMap.set(s.repoId, arr);
+  }
+
+  const items = rows
+    .filter((r) => !hideLists || r.isCuratedList === 0)
+    .filter((r) => !langFilter || r.language === langFilter)
+    .filter(
+      (r) =>
+        !q ||
+        r.repoId.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q) ||
+        (r.descriptionZh || "").toLowerCase().includes(q)
+    )
+    .map((r) => ({
+      repoId: r.repoId,
+      owner: r.owner,
+      name: r.name,
+      url: r.url,
+      rank: r.rank,
+      starsDelta: r.starsDelta,
+      totalStars: r.totalStars,
+      forks: r.forks,
+      source: r.source,
+      description: r.description,
+      descriptionZh: r.descriptionZh,
+      language: r.language,
+      license: r.license,
+      topics: safeJsonParse<string[]>(r.topicsJson, []),
+      tags: safeJsonParse<string[]>(r.tagsJson, []),
+      isCuratedList: r.isCuratedList === 1,
+      hasAnalysis: analyses.has(r.repoId),
+      sparkline: (sparkMap.get(r.repoId) || []).slice(-14),
+    }));
+
+  return NextResponse.json({
+    window,
+    snapshotDate: latestSnap.d,
+    source: rows[0]?.source || null,
+    languages: Array.from(langCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, count })),
+    items,
+  });
+}

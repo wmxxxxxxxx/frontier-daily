@@ -1,0 +1,469 @@
+import * as cheerio from "cheerio";
+import { eq, isNull, desc } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { chatCompletionJSON } from "@/lib/llm/client";
+import { getEffectiveSettings, isLlmConfigured } from "@/lib/llm/config";
+import { REPO_BATCH_SYSTEM } from "@/lib/llm/prompts";
+import {
+  chunkArray,
+  fetchWithTimeout,
+  safeJsonParse,
+  todayDateStr,
+} from "@/lib/utils";
+
+interface TrendingItem {
+  repoId: string; // owner/repo
+  owner: string;
+  name: string;
+  url: string;
+  description: string;
+  language: string | null;
+  totalStars: number;
+  forks: number;
+  starsDelta: number;
+  source: "clickhouse" | "trending_html";
+}
+
+function parseFormattedNumber(raw: string): number {
+  const clean = raw.replace(/[^\d]/g, "");
+  return clean ? parseInt(clean, 10) : 0;
+}
+
+const NSFW_FILTER_RE = /\b(hentai|porn|nsfw|jav|xxx|erotic|adult[- ]?(?:only|video|site|content))\b/i;
+
+function isNsfwRepo(repoId: string, description: string, topics: string[]): boolean {
+  return NSFW_FILTER_RE.test(`${repoId} ${description} ${topics.join(" ")}`);
+}
+
+function detectCuratedList(repoId: string, description: string, topics: string[]): boolean {
+  const name = repoId.split("/")[1] || "";
+  if (/^awesome[-_]/i.test(name)) return true;
+  const hay = `${name} ${description} ${topics.join(" ")}`.toLowerCase();
+  if (
+    hay.includes("curated list") ||
+    hay.includes("awesome list") ||
+    hay.includes("collection of awesome") ||
+    hay.includes("developer roadmap") ||
+    hay.includes("interview questions") ||
+    hay.includes("free programming books")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchClickHouseTrending(
+  window: "1d" | "7d" | "30d"
+): Promise<TrendingItem[]> {
+  const intervalDays = window === "1d" ? 1 : window === "7d" ? 7 : 30;
+  // Query relative to max(created_at) so a 1-3 day lag in GH Archive still works accurately
+  const sql = `
+WITH (SELECT max(created_at) FROM github_events) AS latest_ts
+SELECT
+  repo_name,
+  countIf(event_type = 'WatchEvent') AS stars_delta
+FROM github_events
+WHERE created_at >= latest_ts - INTERVAL ${intervalDays} DAY
+  AND event_type = 'WatchEvent'
+GROUP BY repo_name
+HAVING stars_delta > 20
+ORDER BY stars_delta DESC
+LIMIT 30`;
+
+  const res = await fetchWithTimeout(
+    "https://play.clickhouse.com/?user=play&default_format=JSON",
+    {
+      method: "POST",
+      body: sql,
+      timeoutMs: 25000,
+    }
+  );
+  if (!res.ok) throw new Error(`ClickHouse HTTP ${res.status}`);
+  const json = (await res.json()) as {
+    data?: Array<{ repo_name?: string; stars_delta?: string | number }>;
+  };
+  const rows = json.data || [];
+  return rows
+    .filter((r) => r.repo_name && r.repo_name.includes("/"))
+    .map((r) => {
+      const repoId = String(r.repo_name).trim();
+      const [owner, name] = repoId.split("/");
+      return {
+        repoId,
+        owner,
+        name,
+        url: `https://github.com/${repoId}`,
+        description: "",
+        language: null,
+        totalStars: 0,
+        forks: 0,
+        starsDelta: Number(r.stars_delta || 0),
+        source: "clickhouse" as const,
+      };
+    });
+}
+
+async function fetchGithubTrendingHtml(
+  window: "1d" | "7d" | "30d"
+): Promise<TrendingItem[]> {
+  const since =
+    window === "1d" ? "daily" : window === "7d" ? "weekly" : "monthly";
+  const url = `https://github.com/trending?since=${since}`;
+  const res = await fetchWithTimeout(url, {
+    timeoutMs: 20000,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+      Accept: "text/html",
+    },
+  });
+  if (!res.ok) throw new Error(`GitHub Trending HTTP ${res.status}`);
+  const html = await res.text();
+  const $ = cheerio.load(html);
+  const items: TrendingItem[] = [];
+
+  $("article.Box-row").each((_, el) => {
+    const href = $(el).find("h2 a").attr("href")?.trim() || "";
+    const parts = href.replace(/^\//, "").split("/").filter(Boolean);
+    if (parts.length < 2) return;
+    const owner = parts[0];
+    const name = parts[1];
+    const repoId = `${owner}/${name}`;
+    const description = $(el).find("p").first().text().replace(/\s+/g, " ").trim();
+    const language =
+      $(el).find('[itemprop="programmingLanguage"]').first().text().trim() || null;
+
+    const starText = $(el).find('a[href$="/stargazers"]').first().text().trim();
+    const forkText = $(el).find('a[href$="/forks"]').first().text().trim();
+    const deltaText = $(el)
+      .find("span.d-inline-block.float-sm-right")
+      .first()
+      .text()
+      .trim();
+
+    items.push({
+      repoId,
+      owner,
+      name,
+      url: `https://github.com/${repoId}`,
+      description,
+      language,
+      totalStars: parseFormattedNumber(starText),
+      forks: parseFormattedNumber(forkText),
+      starsDelta: parseFormattedNumber(deltaText),
+      source: "trending_html",
+    });
+  });
+
+  return items.slice(0, 25);
+}
+
+async function enrichRepoFromGithubApi(
+  repoId: string,
+  token: string
+): Promise<{
+  description?: string;
+  language?: string | null;
+  topics?: string[];
+  license?: string | null;
+  totalStars?: number;
+  forks?: number;
+  openIssues?: number;
+  defaultBranch?: string;
+  createdAtRepo?: string;
+  pushedAt?: string;
+} | null> {
+  try {
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetchWithTimeout(`https://api.github.com/repos/${repoId}`, {
+      timeoutMs: 10000,
+      headers,
+    });
+    if (!res.ok) return null;
+    const d = (await res.json()) as {
+      description?: string | null;
+      language?: string | null;
+      topics?: string[];
+      license?: { spdx_id?: string | null } | null;
+      stargazers_count?: number;
+      forks_count?: number;
+      open_issues_count?: number;
+      default_branch?: string;
+      created_at?: string;
+      pushed_at?: string;
+    };
+    return {
+      description: d.description || "",
+      language: d.language || null,
+      topics: d.topics || [],
+      license: d.license?.spdx_id || null,
+      totalStars: d.stargazers_count ?? 0,
+      forks: d.forks_count ?? 0,
+      openIssues: d.open_issues_count ?? 0,
+      defaultBranch: d.default_branch || "main",
+      createdAtRepo: d.created_at || undefined,
+      pushedAt: d.pushed_at || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function collectGithubTrending(): Promise<{
+  fetched: number;
+  inserted: number;
+  errors: string[];
+}> {
+  const db = getDb();
+  const settings = getEffectiveSettings();
+  const snapshotDate = todayDateStr();
+  const now = new Date().toISOString();
+  const errors: string[] = [];
+  let fetched = 0;
+  let inserted = 0;
+
+  const windows: Array<"1d" | "7d" | "30d"> = ["1d", "7d", "30d"];
+  const allByRepo = new Map<string, TrendingItem>();
+  const windowLists = new Map<"1d" | "7d" | "30d", TrendingItem[]>();
+
+  // Use GitHub Trending HTML as primary when no GITHUB_TOKEN (it already has description/language/totalStars/starsDelta in 1 request!),
+  // OR enrich ClickHouse GH Archive velocity when ClickHouse is responsive and token allows enrichment.
+  const useClickHousePrimary = Boolean(settings.githubToken);
+
+  for (const w of windows) {
+    let items: TrendingItem[] = [];
+    if (useClickHousePrimary) {
+      try {
+        items = await fetchClickHouseTrending(w);
+      } catch (err) {
+        errors.push(`ClickHouse(${w}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (items.length === 0) {
+      try {
+        items = await fetchGithubTrendingHtml(w);
+      } catch (err) {
+        errors.push(`GitHub Trending(${w}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    // If HTML also failed and we hadn't tried ClickHouse yet, try ClickHouse as fallback
+    if (items.length === 0 && !useClickHousePrimary) {
+      try {
+        items = await fetchClickHouseTrending(w);
+      } catch (err) {
+        errors.push(`ClickHouse fallback(${w}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    fetched += items.length;
+    items = items.filter((it) => !isNsfwRepo(it.repoId, it.description, []));
+    windowLists.set(w, items);
+    for (const item of items) {
+      const prev = allByRepo.get(item.repoId);
+      if (!prev || (!prev.description && item.description) || item.totalStars > prev.totalStars) {
+        allByRepo.set(item.repoId, item);
+      }
+    }
+  }
+
+  // Enrich missing metadata from GitHub REST API (cap when unauthenticated to respect 60 req/hr limit)
+  const needsEnrich = Array.from(allByRepo.values()).filter(
+    (r) => !r.description || r.totalStars === 0
+  );
+  const enrichLimit = settings.githubToken ? 60 : 20;
+  for (const chunk of chunkArray(needsEnrich.slice(0, enrichLimit), 6)) {
+    const results = await Promise.all(
+      chunk.map(async (item) => ({
+        repoId: item.repoId,
+        meta: await enrichRepoFromGithubApi(item.repoId, settings.githubToken),
+      }))
+    );
+    for (const { repoId, meta } of results) {
+      if (!meta) continue;
+      const target = allByRepo.get(repoId);
+      if (!target) continue;
+      if (meta.description !== undefined) target.description = meta.description;
+      if (meta.language !== undefined) target.language = meta.language;
+      if (meta.totalStars) target.totalStars = meta.totalStars;
+      if (meta.forks) target.forks = meta.forks;
+      (target as TrendingItem & { _meta?: typeof meta })._meta = meta;
+    }
+  }
+
+  // Upsert repos + star snapshots
+  for (const item of allByRepo.values()) {
+    const meta = (
+      item as TrendingItem & {
+        _meta?: Awaited<ReturnType<typeof enrichRepoFromGithubApi>>;
+      }
+    )._meta;
+    const topics = meta?.topics || [];
+    if (isNsfwRepo(item.repoId, item.description, topics)) {
+      db.delete(schema.githubRepos).where(eq(schema.githubRepos.id, item.repoId)).run();
+      continue;
+    }
+    const isList = detectCuratedList(item.repoId, item.description, topics);
+
+    const existing = db
+      .select({
+        id: schema.githubRepos.id,
+        description: schema.githubRepos.description,
+        totalStars: schema.githubRepos.totalStars,
+      })
+      .from(schema.githubRepos)
+      .where(eq(schema.githubRepos.id, item.repoId))
+      .get();
+
+    if (existing) {
+      db.update(schema.githubRepos)
+        .set({
+          description: item.description || existing.description,
+          language: item.language,
+          topicsJson: topics.length ? JSON.stringify(topics.slice(0, 8)) : undefined,
+          license: meta?.license ?? undefined,
+          totalStars: Math.max(item.totalStars, existing.totalStars),
+          forks: item.forks,
+          openIssues: meta?.openIssues ?? undefined,
+          defaultBranch: meta?.defaultBranch ?? undefined,
+          createdAtRepo: meta?.createdAtRepo ?? undefined,
+          pushedAt: meta?.pushedAt ?? undefined,
+          isCuratedList: isList ? 1 : 0,
+          updatedAt: now,
+        })
+        .where(eq(schema.githubRepos.id, item.repoId))
+        .run();
+    } else {
+      db.insert(schema.githubRepos)
+        .values({
+          id: item.repoId,
+          owner: item.owner,
+          name: item.name,
+          url: item.url,
+          description: item.description,
+          descriptionZh: null,
+          language: item.language,
+          topicsJson: JSON.stringify(topics.slice(0, 8)),
+          license: meta?.license || null,
+          totalStars: item.totalStars,
+          forks: item.forks,
+          openIssues: meta?.openIssues ?? 0,
+          defaultBranch: meta?.defaultBranch || "main",
+          createdAtRepo: meta?.createdAtRepo || null,
+          pushedAt: meta?.pushedAt || null,
+          isCuratedList: isList ? 1 : 0,
+          tagsJson: JSON.stringify(topics.slice(0, 2)),
+          updatedAt: now,
+        })
+        .run();
+    }
+
+    if (item.totalStars > 0) {
+      db.insert(schema.repoStarSnapshots)
+        .values({
+          repoId: item.repoId,
+          totalStars: item.totalStars,
+          snapshotDate,
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.repoStarSnapshots.repoId,
+            schema.repoStarSnapshots.snapshotDate,
+          ],
+          set: { totalStars: item.totalStars },
+        })
+        .run();
+    }
+  }
+
+  // Upsert window entries
+  for (const w of windows) {
+    const list = windowLists.get(w) || [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const latestTotal = allByRepo.get(item.repoId)?.totalStars ?? item.totalStars;
+      db.insert(schema.githubTrendingEntries)
+        .values({
+          repoId: item.repoId,
+          window: w,
+          rank: i + 1,
+          starsDelta: item.starsDelta,
+          totalStars: latestTotal,
+          source: item.source,
+          snapshotDate,
+          createdAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.githubTrendingEntries.repoId,
+            schema.githubTrendingEntries.window,
+            schema.githubTrendingEntries.snapshotDate,
+          ],
+          set: {
+            rank: i + 1,
+            starsDelta: item.starsDelta,
+            totalStars: latestTotal,
+            source: item.source,
+            createdAt: now,
+          },
+        })
+        .run();
+      inserted++;
+    }
+  }
+
+  // Batch translate ONLY new repos missing descriptionZh
+  if (isLlmConfigured()) {
+    const untranslated = db
+      .select({
+        id: schema.githubRepos.id,
+        description: schema.githubRepos.description,
+        topicsJson: schema.githubRepos.topicsJson,
+      })
+      .from(schema.githubRepos)
+      .where(isNull(schema.githubRepos.descriptionZh))
+      .orderBy(desc(schema.githubRepos.totalStars))
+      .limit(35)
+      .all();
+
+    for (const batch of chunkArray(untranslated, 15)) {
+      try {
+        const res = await chatCompletionJSON<{
+          items: Array<{ id: string; descriptionZh?: string; tags?: string[] }>;
+        }>({
+          tier: "fast",
+          taskType: "github_batch_translate",
+          system: REPO_BATCH_SYSTEM,
+          user: JSON.stringify(
+            batch.map((r) => ({
+              id: r.id,
+              description: r.description,
+              topics: safeJsonParse<string[]>(r.topicsJson, []),
+            }))
+          ),
+          maxTokens: 2048,
+        });
+        for (const item of res.data?.items || []) {
+          if (!item.id || !item.descriptionZh) continue;
+          db.update(schema.githubRepos)
+            .set({
+              descriptionZh: item.descriptionZh.trim(),
+              tagsJson:
+                item.tags && item.tags.length > 0
+                  ? JSON.stringify(item.tags.slice(0, 3))
+                  : undefined,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(eq(schema.githubRepos.id, item.id))
+            .run();
+        }
+      } catch (err) {
+        errors.push(`仓库批量翻译: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  return { fetched, inserted, errors };
+}

@@ -1,13 +1,27 @@
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
+# Dependencies & build
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local SQLite database & runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
 
 # Environment & secrets
 .env
 .env.*
 !.env.example
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
 
 # Logs & temporary files
 *.log

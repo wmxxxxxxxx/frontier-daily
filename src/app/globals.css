@@ -1,0 +1,134 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --canvas: #f8f9fa;
+  --surface: #ffffff;
+  --surface-subtle: #f1f3f5;
+  --border: #e5e7eb;
+  --ink: #111827;
+  --ink-muted: #4b5563;
+  --ink-subtle: #6b7280;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+}
+
+.dark {
+  --canvas: #0d1117;
+  --surface: #151b23;
+  --surface-subtle: #1c2430;
+  --border: #26303d;
+  --ink: #f3f4f6;
+  --ink-muted: #9ca3af;
+  --ink-subtle: #7d8590;
+  --accent: #60a5fa;
+  --accent-hover: #3b82f6;
+  --accent-soft: #172554;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Editorial Markdown styles inside the AI reading drawer */
+.prose-brief {
+  font-size: 0.9375rem;
+  line-height: 1.72;
+  color: var(--ink);
+}
+
+.prose-brief h2 {
+  font-size: 0.975rem;
+  font-weight: 600;
+  margin-top: 1.4rem;
+  margin-bottom: 0.55rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.prose-brief h2:first-child {
+  margin-top: 0.25rem;
+}
+
+.prose-brief h3 {
+  font-size: 0.925rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.35rem;
+}
+
+.prose-brief p {
+  margin-bottom: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.prose-brief ul,
+.prose-brief ol {
+  margin-bottom: 0.75rem;
+  padding-left: 1.25rem;
+  color: var(--ink-muted);
+}
+
+.prose-brief ul {
+  list-style-type: disc;
+}
+
+.prose-brief ol {
+  list-style-type: decimal;
+}
+
+.prose-brief li {
+  margin-bottom: 0.35rem;
+}
+
+.prose-brief strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.prose-brief code {
+  font-family: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  font-size: 0.84em;
+  background-color: var(--surface-subtle);
+  padding: 0.12rem 0.35rem;
+  border-radius: 4px;
+  color: var(--ink);
+}
+
+.prose-brief pre {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin-bottom: 0.85rem;
+}
+
+.prose-brief pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.prose-brief a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.prose-brief blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.85rem;
+  margin: 0.75rem 0;
+  color: var(--ink-muted);
+}
