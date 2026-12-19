@@ -52,6 +52,56 @@ function detectCuratedList(repoId: string, description: string, topics: string[]
   return false;
 }
 
+const SAFE_REPO_ID_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+async function fetchClickHouseStarHistory(
+  repoIds: string[],
+  days = 30
+): Promise<Map<string, Array<{ date: string; delta: number }>>> {
+  const result = new Map<string, Array<{ date: string; delta: number }>>();
+  const safeIds = Array.from(new Set(repoIds.filter((id) => SAFE_REPO_ID_RE.test(id))));
+  if (safeIds.length === 0) return result;
+
+  for (const chunk of chunkArray(safeIds, 50)) {
+    const inList = chunk.map((id) => `'${id}'`).join(", ");
+    const sql = `
+WITH (SELECT max(created_at) FROM github_events) AS latest_ts
+SELECT
+  repo_name,
+  toDate(created_at) AS d,
+  count() AS daily_stars
+FROM github_events
+WHERE created_at >= latest_ts - INTERVAL ${Math.max(7, Math.min(45, days))} DAY
+  AND event_type = 'WatchEvent'
+  AND repo_name IN (${inList})
+GROUP BY repo_name, d
+ORDER BY repo_name, d`;
+
+    const res = await fetchWithTimeout(
+      "https://play.clickhouse.com/?user=play&default_format=JSON",
+      {
+        method: "POST",
+        body: sql,
+        timeoutMs: 25000,
+      }
+    );
+    if (!res.ok) throw new Error(`ClickHouse history HTTP ${res.status}`);
+    const json = (await res.json()) as {
+      data?: Array<{ repo_name?: string; d?: string; daily_stars?: string | number }>;
+    };
+    for (const row of json.data || []) {
+      const repoName = String(row.repo_name || "").trim();
+      const dateStr = String(row.d || "").slice(0, 10);
+      const delta = Number(row.daily_stars || 0);
+      if (!repoName || !dateStr || !Number.isFinite(delta)) continue;
+      const arr = result.get(repoName) || [];
+      arr.push({ date: dateStr, delta });
+      result.set(repoName, arr);
+    }
+  }
+  return result;
+}
+
 async function fetchClickHouseTrending(
   window: "1d" | "7d" | "30d"
 ): Promise<TrendingItem[]> {
@@ -365,6 +415,7 @@ export async function collectGithubTrending(): Promise<{
         .values({
           repoId: item.repoId,
           totalStars: item.totalStars,
+          dailyDelta: item.starsDelta > 0 && windowLists.get("1d")?.some((x) => x.repoId === item.repoId) ? item.starsDelta : 0,
           snapshotDate,
         })
         .onConflictDoUpdate({
@@ -376,6 +427,69 @@ export async function collectGithubTrending(): Promise<{
         })
         .run();
     }
+  }
+
+  // Batch backfill 30-day real daily star history via ClickHouse GH Archive (non-fatal)
+  try {
+    const repoIds = Array.from(allByRepo.keys());
+    const historyMap = await fetchClickHouseStarHistory(repoIds, 30);
+    for (const [repoId, rows] of historyMap.entries()) {
+      const anchor = allByRepo.get(repoId)?.totalStars || 0;
+      if (rows.length === 0 || anchor <= 0) continue;
+
+      const byDate = new Map<string, number>();
+      let maxDate = rows[0].date;
+      for (const r of rows) {
+        byDate.set(r.date, r.delta);
+        if (r.date > maxDate) maxDate = r.date;
+      }
+
+      // Build continuous 30-day series ending at maxDate and back-project cumulative stars
+      const endMs = Date.parse(`${maxDate}T00:00:00Z`);
+      if (Number.isNaN(endMs)) continue;
+      const seriesDates: string[] = [];
+      for (let i = 29; i >= 0; i--) {
+        seriesDates.push(new Date(endMs - i * 86400 * 1000).toISOString().slice(0, 10));
+      }
+
+      let runningTotal = anchor;
+      const snapshotsToWrite: Array<{ date: string; totalStars: number; dailyDelta: number }> = [];
+      for (let i = seriesDates.length - 1; i >= 0; i--) {
+        const dt = seriesDates[i];
+        const delta = byDate.get(dt) ?? 0;
+        snapshotsToWrite.push({
+          date: dt,
+          totalStars: Math.max(0, Math.round(runningTotal)),
+          dailyDelta: delta,
+        });
+        runningTotal = Math.max(0, runningTotal - delta);
+      }
+
+      for (const snap of snapshotsToWrite) {
+        db.insert(schema.repoStarSnapshots)
+          .values({
+            repoId,
+            totalStars: snap.totalStars,
+            dailyDelta: snap.dailyDelta,
+            snapshotDate: snap.date,
+          })
+          .onConflictDoUpdate({
+            target: [
+              schema.repoStarSnapshots.repoId,
+              schema.repoStarSnapshots.snapshotDate,
+            ],
+            set: {
+              totalStars: snap.totalStars,
+              dailyDelta: snap.dailyDelta,
+            },
+          })
+          .run();
+      }
+    }
+  } catch (err) {
+    errors.push(
+      `ClickHouse 历史走势: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 
   // Upsert window entries

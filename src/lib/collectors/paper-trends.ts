@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { detectEmergingTerms } from "@/lib/analysis/emerging-terms";
 import { CS_AI_CONCEPTS, matchConcepts } from "@/lib/analysis/keywords";
 import { getEffectiveSettings } from "@/lib/llm/config";
 import {
@@ -34,6 +36,116 @@ function rebuildAbstract(inv: Record<string, number[]> | null | undefined): stri
   }
   words.sort((a, b) => a[0] - b[0]);
   return words.map((w) => w[1]).join(" ");
+}
+
+const OPENREVIEW_VENUES: Array<{
+  group: string;
+  label: string;
+  defaultDate: string;
+  historical?: boolean;
+}> = [
+  { group: "ICLR.cc/2026/Conference", label: "ICLR 2026", defaultDate: "2026-04-15" },
+  { group: "ICML.cc/2026/Conference", label: "ICML 2026", defaultDate: "2026-07-15" },
+  { group: "NeurIPS.cc/2026/Conference", label: "NeurIPS 2026", defaultDate: "2026-12-01" },
+  {
+    group: "NeurIPS.cc/2025/Conference",
+    label: "NeurIPS 2025",
+    defaultDate: "2025-12-01",
+    historical: true,
+  },
+];
+
+interface OpenReviewNote {
+  id?: string;
+  pdate?: number;
+  cdate?: number;
+  content?: {
+    title?: { value?: string };
+    abstract?: { value?: string };
+    TLDR?: { value?: string };
+    keywords?: { value?: string[] };
+    venue?: { value?: string };
+    primary_area?: { value?: string };
+  };
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchOpenReviewVenue(cfg: (typeof OPENREVIEW_VENUES)[number]): Promise<
+  Array<{
+    id: string;
+    venue: string;
+    title: string;
+    abstract: string;
+    authorKeywords: string[];
+    publishedAt: string;
+    url: string;
+  }>
+> {
+  const byId = new Map<string, OpenReviewNote>();
+  const terms = ["we", "method"];
+
+  for (const term of terms) {
+    if (byId.size >= 85) break;
+    const qs = new URLSearchParams({
+      term,
+      source: "forum",
+      group: cfg.group,
+      limit: "120",
+    });
+    const res = await fetchWithTimeout(
+      `https://api2.openreview.net/notes/search?${qs.toString()}`,
+      {
+        timeoutMs: 18000,
+        headers: { Accept: "application/json" },
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`OpenReview(${cfg.label}) HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { notes?: OpenReviewNote[] };
+    for (const note of data.notes || []) {
+      const id = (note.id || "").trim();
+      const title = (note.content?.title?.value || "").trim();
+      const venueVal = (note.content?.venue?.value || "").toLowerCase();
+      if (!id || !title) continue;
+      if (
+        venueVal.includes("withdrawn") ||
+        venueVal.includes("rejected") ||
+        venueVal.includes("desk reject")
+      ) {
+        continue;
+      }
+      if (!byId.has(id)) byId.set(id, note);
+    }
+    await sleep(250);
+  }
+
+  return Array.from(byId.values()).map((note) => {
+    const id = note.id!.trim();
+    const c = note.content || {};
+    const title = (c.title?.value || "").trim();
+    const abstract = (c.abstract?.value || c.TLDR?.value || "").trim();
+    const kws = Array.isArray(c.keywords?.value)
+      ? c.keywords!.value.map((k) => String(k).trim()).filter(Boolean)
+      : [];
+    const ts = note.pdate || note.cdate;
+    const publishedAt =
+      typeof ts === "number" && ts > 0
+        ? new Date(ts).toISOString().slice(0, 10)
+        : cfg.defaultDate;
+    return {
+      id: `or:${id}`,
+      venue: cfg.label,
+      title,
+      abstract,
+      authorKeywords: kws,
+      publishedAt,
+      url: `https://openreview.net/forum?id=${id}`,
+    };
+  });
 }
 
 async function fetchOpenAlexSlice(params: {
@@ -224,7 +336,38 @@ export async function collectPaperTrends(): Promise<{
     }
   }
 
-  // 2. Fetch recent CS/AI preprints from arXiv for ultra-fresh 30d trend coverage
+  // 2. Fetch structured author keywords from OpenReview top CS/AI venues (ICLR/ICML/NeurIPS)
+  const existingByVenue = new Map<string, number>();
+  for (const r of db.select({ venue: schema.venuePapers.venue }).from(schema.venuePapers).all()) {
+    existingByVenue.set(r.venue, (existingByVenue.get(r.venue) || 0) + 1);
+  }
+
+  for (const cfg of OPENREVIEW_VENUES) {
+    const existingCnt = existingByVenue.get(cfg.label) || 0;
+    if (cfg.historical && existingCnt >= 80) continue;
+    try {
+      const orPapers = await fetchOpenReviewVenue(cfg);
+      fetched += orPapers.length;
+      for (const p of orPapers) {
+        upsertVenuePaper({
+          id: p.id,
+          venue: p.venue,
+          venueType: "conference",
+          title: p.title,
+          abstract: p.abstract,
+          authorKeywords: p.authorKeywords,
+          publishedAt: p.publishedAt,
+          url: p.url,
+        });
+      }
+    } catch (err) {
+      errors.push(
+        `OpenReview(${cfg.label}): ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  // 3. Fetch recent CS/AI preprints from arXiv for ultra-fresh 30d trend coverage
   try {
     const arxivList = await fetchArxivRecentSample();
     fetched += arxivList.length;
@@ -263,6 +406,7 @@ export async function collectPaperTrends(): Promise<{
   const allRows = db.select().from(schema.venuePapers).all();
   const parsed = allRows.map((r) => ({
     ...r,
+    authorKeywords: safeJsonParse<string[]>(r.authorKeywordsJson, []),
     concepts: safeJsonParse<string[]>(r.matchedConceptsJson, []),
   }));
 
@@ -295,7 +439,7 @@ export async function collectPaperTrends(): Promise<{
         r.venueType === "conference" || r.venueType === "journal",
       prevFilter: (r) =>
         (r.venueType === "conference" || r.venueType === "journal") &&
-        r.publishedAt < daysAgoDateStr(180),
+        r.publishedAt < "2026-01-01",
     },
   ];
 
@@ -386,6 +530,61 @@ export async function collectPaperTrends(): Promise<{
             deltaPct,
             monthlySeriesJson: JSON.stringify(monthlySeries),
             samplePapersJson: JSON.stringify(samplePapers),
+            computedAt: now,
+          },
+        })
+        .run();
+    }
+
+    // Detect strictly English emerging / bursting technical terms (0 LLM tokens)
+    const emergingRecent =
+      w.key === "venues"
+        ? currentSet.filter((r) => r.publishedAt >= "2026-01-01")
+        : currentSet;
+    const emergingList = detectEmergingTerms({
+      currentSet: emergingRecent.length >= 20 ? emergingRecent : currentSet,
+      prevSet,
+      minSupport: w.key === "30d" || w.key === "venues" ? 2 : 3,
+      limit: 16,
+    });
+
+    db.delete(schema.emergingKeywords)
+      .where(eq(schema.emergingKeywords.windowKey, w.key))
+      .run();
+
+    for (const term of emergingList) {
+      db.insert(schema.emergingKeywords)
+        .values({
+          windowKey: w.key,
+          termKey: term.termKey,
+          term: term.term,
+          paperCount: term.paperCount,
+          totalPapers: term.totalPapers,
+          penetrationPct: term.penetrationPct,
+          prevPenetrationPct: term.prevPenetrationPct,
+          deltaPct: term.deltaPct,
+          growthRatio: term.growthRatio,
+          isNew: term.isNew ? 1 : 0,
+          venuesJson: JSON.stringify(term.venues),
+          samplePapersJson: JSON.stringify(term.samplePapers),
+          computedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.emergingKeywords.windowKey,
+            schema.emergingKeywords.termKey,
+          ],
+          set: {
+            term: term.term,
+            paperCount: term.paperCount,
+            totalPapers: term.totalPapers,
+            penetrationPct: term.penetrationPct,
+            prevPenetrationPct: term.prevPenetrationPct,
+            deltaPct: term.deltaPct,
+            growthRatio: term.growthRatio,
+            isNew: term.isNew ? 1 : 0,
+            venuesJson: JSON.stringify(term.venues),
+            samplePapersJson: JSON.stringify(term.samplePapers),
             computedAt: now,
           },
         })

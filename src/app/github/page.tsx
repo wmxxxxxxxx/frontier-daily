@@ -23,7 +23,8 @@ interface RepoItem {
   tags: string[];
   isCuratedList: boolean;
   hasAnalysis: boolean;
-  sparkline: Array<{ date: string; stars: number }>;
+  sparkline: Array<{ date: string; stars: number; delta?: number }>;
+  sparklineEstimated?: boolean;
 }
 
 const WINDOW_LABELS: Record<"1d" | "7d" | "30d", string> = {
@@ -32,29 +33,115 @@ const WINDOW_LABELS: Record<"1d" | "7d" | "30d", string> = {
   "30d": "近 1 月",
 };
 
-function MiniSparkline({ points }: { points: Array<{ stars: number }> }) {
+function MiniSparkline({
+  points,
+  estimated,
+  idSeed,
+}: {
+  points: Array<{ date: string; stars: number; delta?: number }>;
+  estimated?: boolean;
+  idSeed: string;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   if (points.length < 2) return null;
+
+  const width = 116;
+  const height = 34;
+  const padX = 4;
+  const padY = 4;
   const vals = points.map((p) => p.stars);
   const min = Math.min(...vals);
   const max = Math.max(...vals);
   const range = Math.max(1, max - min);
-  const coords = vals
-    .map((v, i) => {
-      const x = (i / (vals.length - 1)) * 68;
-      const y = 22 - ((v - min) / range) * 18;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
+
+  const coords = points.map((p, i) => {
+    const x = padX + (i / (points.length - 1)) * (width - padX * 2);
+    const y = height - padY - ((p.stars - min) / range) * (height - padY * 2);
+    return { x, y, ...p };
+  });
+
+  const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+  const areaPoints = `${coords[0].x.toFixed(1)},${(height - 1).toFixed(1)} ${linePoints} ${coords[coords.length - 1].x.toFixed(1)},${(height - 1).toFixed(1)}`;
+  const peakDelta = Math.max(0, ...points.map((p) => p.delta ?? 0));
+  const last = coords[coords.length - 1];
+  const activePt = hoverIdx !== null ? coords[hoverIdx] : null;
+  const gradId = `sp-${idSeed.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
   return (
-    <svg width="72" height="24" className="shrink-0 overflow-visible">
-      <polyline
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        className="text-emerald-500"
-        points={coords}
-      />
-    </svg>
+    <div
+      className="flex w-[124px] shrink-0 flex-col items-end"
+      onMouseLeave={() => setHoverIdx(null)}
+    >
+      <svg
+        width={width}
+        height={height}
+        className="overflow-visible"
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = e.clientX - rect.left - padX;
+          const ratio = Math.max(0, Math.min(1, relX / (width - padX * 2)));
+          const idx = Math.round(ratio * (coords.length - 1));
+          setHoverIdx(idx);
+        }}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#10b981" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#10b981" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+        <polygon points={areaPoints} fill={`url(#${gradId})`} />
+        <polyline
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="text-emerald-500"
+          points={linePoints}
+        />
+        {activePt ? (
+          <>
+            <line
+              x1={activePt.x}
+              x2={activePt.x}
+              y1={0}
+              y2={height}
+              stroke="currentColor"
+              strokeDasharray="2 2"
+              className="text-border"
+            />
+            <circle
+              cx={activePt.x}
+              cy={activePt.y}
+              r="3"
+              className="fill-emerald-500 stroke-surface"
+              strokeWidth="1.5"
+            />
+          </>
+        ) : (
+          <circle cx={last.x} cy={last.y} r="2.5" className="fill-emerald-500" />
+        )}
+      </svg>
+      <div className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-ink-subtle">
+        {activePt ? (
+          <span className="text-ink-muted">
+            {activePt.date === "start" ? "起点" : activePt.date.slice(5)}
+            {activePt.delta !== undefined && activePt.delta > 0
+              ? ` · +${activePt.delta}`
+              : ` · ${formatCompactNumber(activePt.stars)}`}
+          </span>
+        ) : estimated ? (
+          <span>区间增量趋势</span>
+        ) : peakDelta > 0 ? (
+          <span>
+            近 {points.length} 天 · 峰 +{peakDelta}
+          </span>
+        ) : (
+          <span>近 {points.length} 天走势</span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -257,7 +344,11 @@ export default function GithubPage() {
               </div>
 
               <div className="flex shrink-0 items-center gap-3">
-                <MiniSparkline points={r.sparkline} />
+                <MiniSparkline
+                  points={r.sparkline}
+                  estimated={r.sparklineEstimated}
+                  idSeed={`${windowKey}-${r.repoId}`}
+                />
                 <button
                   onClick={() =>
                     openAnalysis({

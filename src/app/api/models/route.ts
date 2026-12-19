@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { getEffectiveSettings } from "@/lib/llm/config";
 import { safeJsonParse, TRACK_META } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -126,13 +127,68 @@ export async function GET(req: Request) {
     .limit(6)
     .all();
 
-  return NextResponse.json({
-    track,
-    meta: TRACK_META[track],
-    publishDate,
-    snapshotDate: latestSnap?.d || null,
-    trackCounts,
-    breakouts,
-    items,
-  });
+  const settings = getEffectiveSettings();
+  const pickValueSource = (source: string) => {
+    const snap = db
+      .select({ d: schema.modelValueMetrics.snapshotDate })
+      .from(schema.modelValueMetrics)
+      .where(eq(schema.modelValueMetrics.source, source))
+      .orderBy(desc(schema.modelValueMetrics.snapshotDate))
+      .get();
+    if (!snap) return null;
+    const rows = db
+      .select()
+      .from(schema.modelValueMetrics)
+      .where(
+        and(
+          eq(schema.modelValueMetrics.source, source),
+          eq(schema.modelValueMetrics.snapshotDate, snap.d)
+        )
+      )
+      .orderBy(desc(schema.modelValueMetrics.qualityScore))
+      .all();
+    return rows.length > 0 ? { source, snapshotDate: snap.d, rows } : null;
+  };
+
+  const pickedValue =
+    pickValueSource("artificial_analysis") ||
+    pickValueSource("lmarena_openrouter");
+
+  const valueMetrics = {
+    source: pickedValue?.source || null,
+    qualityMetric: pickedValue?.rows[0]?.qualityMetric || "lmarena_elo",
+    snapshotDate: pickedValue?.snapshotDate || null,
+    hasAaKey: Boolean(settings.artificialAnalysisApiKey),
+    items: (pickedValue?.rows || []).map((r) => ({
+      slug: r.slug,
+      modelName: r.modelName,
+      organization: r.organization,
+      isOpenSource: r.isOpenSource === 1,
+      qualityScore: r.qualityScore,
+      qualityMetric: r.qualityMetric,
+      codingScore: r.codingScore,
+      mathScore: r.mathScore,
+      priceInput1m: r.priceInput1m,
+      priceOutput1m: r.priceOutput1m,
+      priceBlended1m: r.priceBlended1m,
+      tokensPerSecond: r.tokensPerSecond,
+      ttftSeconds: r.ttftSeconds,
+      contextLength: r.contextLength,
+      isParetoOptimal: r.isParetoOptimal === 1,
+    })),
+  };
+
+  return NextResponse.json(
+    {
+      track,
+      meta: TRACK_META[track],
+      publishDate,
+      snapshotDate: latestSnap?.d || null,
+      trackCounts,
+      breakouts,
+      valueMetrics,
+      items,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

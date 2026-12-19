@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Search, AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { useUi } from "@/components/UiContext";
+import { ModelValueChart, type ValueMetricsPayload } from "@/components/ModelValueChart";
 import { formatCompactNumber, TRACK_META } from "@/lib/utils";
 
 type PrimaryTrack = "text" | "coding_group" | "vision" | "text_to_image" | "text_to_video";
@@ -42,6 +43,7 @@ interface ModelsResp {
     headlineZh: string;
     summaryZh: string;
   }>;
+  valueMetrics?: ValueMetricsPayload;
   items: ModelRow[];
 }
 
@@ -72,7 +74,7 @@ export default function ModelsPage() {
         openSourceOnly: openSourceOnly ? "1" : "0",
         q: search.trim(),
       });
-      const res = await fetch(`/api/models?${qs.toString()}`);
+      const res = await fetch(`/api/models?${qs.toString()}`, { cache: "no-store" });
       setData((await res.json()) as ModelsResp);
     } catch {} finally {
       setLoading(false);
@@ -202,6 +204,13 @@ export default function ModelsPage() {
           </div>
         </div>
       </div>
+
+      {/* Model Value Pareto Frontier Chart (for general & coding tracks) */}
+      {(primaryTab === "text" || primaryTab === "coding_group") &&
+        data?.valueMetrics &&
+        data.valueMetrics.items.length > 0 && (
+          <ModelValueChart data={data.valueMetrics} />
+        )}
 
       {/* Leaderboard Table */}
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">

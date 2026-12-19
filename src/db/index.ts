@@ -59,6 +59,51 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_model_ranking
   ON model_rankings(track, source, sub_category, model_name, snapshot_date);
 CREATE INDEX IF NOT EXISTS idx_model_track_date ON model_rankings(track, snapshot_date);
 
+CREATE TABLE IF NOT EXISTS model_value_metrics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  model_name TEXT NOT NULL,
+  organization TEXT NOT NULL DEFAULT '',
+  is_open_source INTEGER NOT NULL DEFAULT 0,
+  quality_score REAL NOT NULL,
+  quality_metric TEXT NOT NULL,
+  coding_score REAL,
+  math_score REAL,
+  price_input_1m REAL NOT NULL DEFAULT 0,
+  price_output_1m REAL NOT NULL DEFAULT 0,
+  price_blended_1m REAL NOT NULL DEFAULT 0,
+  tokens_per_second REAL,
+  ttft_seconds REAL,
+  context_length INTEGER,
+  is_pareto_optimal INTEGER NOT NULL DEFAULT 0,
+  snapshot_date TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_model_value
+  ON model_value_metrics(source, slug, snapshot_date);
+CREATE INDEX IF NOT EXISTS idx_model_value_source_date
+  ON model_value_metrics(source, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS emerging_keywords (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  window_key TEXT NOT NULL,
+  term_key TEXT NOT NULL,
+  term TEXT NOT NULL,
+  paper_count INTEGER NOT NULL,
+  total_papers INTEGER NOT NULL,
+  penetration_pct REAL NOT NULL,
+  prev_penetration_pct REAL NOT NULL DEFAULT 0,
+  delta_pct REAL NOT NULL DEFAULT 0,
+  growth_ratio REAL NOT NULL DEFAULT 1,
+  is_new INTEGER NOT NULL DEFAULT 0,
+  venues_json TEXT NOT NULL DEFAULT '[]',
+  sample_papers_json TEXT NOT NULL DEFAULT '[]',
+  computed_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_emerging_keyword
+  ON emerging_keywords(window_key, term_key);
+
 CREATE TABLE IF NOT EXISTS model_breakouts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   model_name TEXT NOT NULL,
@@ -171,6 +216,7 @@ CREATE TABLE IF NOT EXISTS repo_star_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   repo_id TEXT NOT NULL REFERENCES github_repos(id) ON DELETE CASCADE,
   total_stars INTEGER NOT NULL,
+  daily_delta INTEGER NOT NULL DEFAULT 0,
   snapshot_date TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_repo_star_snapshot
@@ -192,6 +238,7 @@ CREATE TABLE IF NOT EXISTS community_posts (
   tags_json TEXT NOT NULL DEFAULT '[]',
   cluster_topic TEXT,
   takeaway_zh TEXT,
+  debate_points_json TEXT NOT NULL DEFAULT '[]',
   is_chinese_source INTEGER NOT NULL DEFAULT 0,
   fetched_at TEXT NOT NULL
 );
@@ -203,6 +250,7 @@ CREATE TABLE IF NOT EXISTS community_clusters (
   cluster_date TEXT NOT NULL,
   topic_zh TEXT NOT NULL,
   summary_zh TEXT NOT NULL,
+  sources_json TEXT NOT NULL DEFAULT '[]',
   debate_points_json TEXT NOT NULL DEFAULT '[]',
   post_ids_json TEXT NOT NULL DEFAULT '[]',
   total_heat INTEGER NOT NULL DEFAULT 0,
@@ -251,6 +299,18 @@ export function getDbPath(): string {
   return path.resolve(process.cwd(), "data", "frontier.db");
 }
 
+function ensureColumn(
+  sqlite: Database.Database,
+  table: string,
+  column: string,
+  ddl: string
+) {
+  const cols = sqlite.pragma(`table_info(${table})`) as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
+}
+
 export function getSqlite(): Database.Database {
   if (!globalForDb.__frontierSqlite) {
     const dbPath = getDbPath();
@@ -260,6 +320,9 @@ export function getSqlite(): Database.Database {
     sqlite.pragma("foreign_keys = ON");
     sqlite.pragma("busy_timeout = 5000");
     sqlite.exec(SCHEMA_SQL);
+    ensureColumn(sqlite, "repo_star_snapshots", "daily_delta", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn(sqlite, "community_posts", "debate_points_json", "TEXT NOT NULL DEFAULT '[]'");
+    ensureColumn(sqlite, "community_clusters", "sources_json", "TEXT NOT NULL DEFAULT '[]'");
     globalForDb.__frontierSqlite = sqlite;
   }
   return globalForDb.__frontierSqlite;

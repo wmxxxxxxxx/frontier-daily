@@ -38,6 +38,25 @@ interface TrendItem {
   samplePapers: Array<{ title: string; venue: string; publishedAt: string; url: string }>;
 }
 
+interface EmergingTermItem {
+  termKey: string;
+  term: string;
+  paperCount: number;
+  totalPapers: number;
+  penetrationPct: number;
+  prevPenetrationPct: number;
+  deltaPct: number;
+  growthRatio: number;
+  isNew: boolean;
+  venues: string[];
+  samplePapers: Array<{ title: string; venue: string; publishedAt: string; url: string }>;
+}
+
+interface VenueCountItem {
+  venue: string;
+  count: number;
+}
+
 interface PaperItem {
   id: string;
   arxivId: string | null;
@@ -62,7 +81,11 @@ export default function PapersPage() {
 
   // Trend Radar State
   const [trendWin, setTrendWin] = useState<"30d" | "90d" | "365d" | "venues">("365d");
+  const [selectedVenue, setSelectedVenue] = useState<string>("all");
+  const [venueBreakdown, setVenueBreakdown] = useState<VenueCountItem[]>([]);
   const [trends, setTrends] = useState<TrendItem[]>([]);
+  const [emergingTerms, setEmergingTerms] = useState<EmergingTermItem[]>([]);
+  const [selectedTermKey, setSelectedTermKey] = useState<string>("");
   const [trendTotal, setTrendTotal] = useState(0);
   const [selectedConcept, setSelectedConcept] = useState<string>("");
 
@@ -77,16 +100,30 @@ export default function PapersPage() {
 
   const loadTrends = useCallback(async () => {
     try {
-      const res = await fetch(`/api/papers/trends?window=${trendWin}`);
+      const qs = new URLSearchParams({ window: trendWin });
+      if (trendWin === "venues" && selectedVenue !== "all") {
+        qs.set("venue", selectedVenue);
+      }
+      const res = await fetch(`/api/papers/trends?${qs.toString()}`, {
+        cache: "no-store",
+      });
       const d = await res.json();
       const items = (d.items || []) as TrendItem[];
+      const em = (d.emergingTerms || []) as EmergingTermItem[];
       setTrends(items);
+      setEmergingTerms(em);
+      setVenueBreakdown((d.venueBreakdown || []) as VenueCountItem[]);
       setTrendTotal(d.totalPapers || 0);
       if (items.length > 0 && !items.some((i) => i.conceptKey === selectedConcept)) {
         setSelectedConcept(items[0].conceptKey);
       }
+      if (em.length > 0 && !em.some((t) => t.termKey === selectedTermKey)) {
+        setSelectedTermKey(em[0].termKey);
+      } else if (em.length === 0) {
+        setSelectedTermKey("");
+      }
     } catch {}
-  }, [trendWin, selectedConcept]);
+  }, [trendWin, selectedVenue, selectedConcept, selectedTermKey]);
 
   const loadPapers = useCallback(async () => {
     setLoadingPapers(true);
@@ -96,7 +133,7 @@ export default function PapersPage() {
         tag,
         q: search.trim(),
       });
-      const res = await fetch(`/api/papers?${qs.toString()}`);
+      const res = await fetch(`/api/papers?${qs.toString()}`, { cache: "no-store" });
       const d = await res.json();
       setPapers(d.items || []);
       setAvailableTags(d.availableTags || []);
@@ -115,6 +152,8 @@ export default function PapersPage() {
 
   const top10Trends = trends.slice(0, 10);
   const activeTrend = trends.find((t) => t.conceptKey === selectedConcept) || trends[0];
+  const activeTerm =
+    emergingTerms.find((t) => t.termKey === selectedTermKey) || emergingTerms[0] || null;
   const axisColor = darkMode ? "#9ca3af" : "#4b5563";
   const gridColor = darkMode ? "#26303d" : "#e5e7eb";
   const accentColor = darkMode ? "#60a5fa" : "#2563eb";
@@ -144,7 +183,10 @@ export default function PapersPage() {
             ).map((w) => (
               <button
                 key={w.id}
-                onClick={() => setTrendWin(w.id)}
+                onClick={() => {
+                  setTrendWin(w.id);
+                  if (w.id !== "venues") setSelectedVenue("all");
+                }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   trendWin === w.id
                     ? "bg-accent text-white"
@@ -156,6 +198,35 @@ export default function PapersPage() {
             ))}
           </div>
         </div>
+
+        {/* Fine-grained OpenReview Venue Filter Pills */}
+        {trendWin === "venues" && venueBreakdown.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setSelectedVenue("all")}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                selectedVenue === "all"
+                  ? "bg-ink text-surface"
+                  : "bg-surface text-ink-muted ring-1 ring-border hover:text-ink"
+              }`}
+            >
+              全部顶会顶刊
+            </button>
+            {venueBreakdown.map((v) => (
+              <button
+                key={v.venue}
+                onClick={() => setSelectedVenue(v.venue)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  selectedVenue === v.venue
+                    ? "bg-accent text-white"
+                    : "bg-surface text-ink-muted ring-1 ring-border hover:text-ink"
+                }`}
+              >
+                {v.venue} ({v.count})
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="grid gap-4 lg:grid-cols-12">
           {/* Left: Penetration Bar Chart */}
@@ -324,6 +395,106 @@ export default function PapersPage() {
             )}
           </div>
         </div>
+
+        {/* Emerging / Bursting English Terms Card (OpenReview + CS/AI Corpus) */}
+        {emergingTerms.length > 0 && (
+          <div className="rounded-xl border border-border bg-surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">
+                  Emerging Terms · 细粒度英文新词发现
+                </h2>
+                <p className="mt-0.5 text-[11px] text-ink-subtle">
+                  基于 OpenReview 顶会作者关键词与论文标题 n-gram 纯本地统计（0 Token · 保留英文原词），按增速与新增度排序；点击词条查看对应原论文。
+                </p>
+              </div>
+              <span className="rounded bg-surface-subtle px-2 py-0.5 text-[11px] tabular-nums text-ink-subtle">
+                {trendWin === "venues" && selectedVenue !== "all"
+                  ? selectedVenue
+                  : trendWin === "venues"
+                    ? "2026 顶会 vs 2025 基线"
+                    : `窗口：${trendWin}`}
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {emergingTerms.map((term) => {
+                const active = activeTerm?.termKey === term.termKey;
+                return (
+                  <button
+                    key={term.termKey}
+                    onClick={() => setSelectedTermKey(term.termKey)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                      active
+                        ? "border-accent bg-accent-soft text-accent"
+                        : "border-border bg-surface-subtle/40 text-ink hover:border-ink-subtle/60"
+                    }`}
+                  >
+                    <span className="font-medium">{term.term}</span>
+                    {term.isNew ? (
+                      <span className="rounded bg-emerald-500/15 px-1 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        NEW
+                      </span>
+                    ) : term.growthRatio >= 1.5 && term.prevPenetrationPct > 0 ? (
+                      <span className="font-mono text-[10px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        ×{term.growthRatio.toFixed(1)}
+                      </span>
+                    ) : term.deltaPct > 0 ? (
+                      <span className="font-mono text-[10px] tabular-nums text-emerald-600 dark:text-emerald-400">
+                        +{term.deltaPct.toFixed(1)}%
+                      </span>
+                    ) : null}
+                    <span className="font-mono text-[10px] tabular-nums text-ink-subtle">
+                      {term.penetrationPct.toFixed(1)}%
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeTerm && (
+              <div className="mt-4 border-t border-border pt-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-ink">{activeTerm.term}</span>
+                    <span className="tabular-nums text-ink-subtle">
+                      {activeTerm.paperCount}/{activeTerm.totalPapers} 篇（{activeTerm.penetrationPct.toFixed(1)}%）
+                    </span>
+                    {activeTerm.venues.map((v) => (
+                      <span
+                        key={v}
+                        className="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] text-ink-muted"
+                      >
+                        {v}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {activeTerm.samplePapers.slice(0, 3).map((sp, i) => (
+                    <a
+                      key={i}
+                      href={sp.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group rounded-lg border border-border/80 bg-canvas/50 p-2.5 transition hover:border-accent"
+                    >
+                      <div className="line-clamp-2 text-xs font-medium leading-snug text-ink group-hover:text-accent">
+                        {sp.title}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-ink-subtle">
+                        <span>
+                          {sp.venue} · {sp.publishedAt}
+                        </span>
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Lower Section: Hot Papers List with One-Click AI Read */}
@@ -411,7 +582,8 @@ export default function PapersPage() {
           ) : (
             papers.map((p, idx) => {
               const isExpanded = expandedId === p.id;
-              const hasCached = p.cachedModes.length > 0;
+              const hasAbstractCached = p.cachedModes.includes("abstract");
+              const hasFulltextCached = p.cachedModes.includes("fulltext");
               return (
                 <article
                   key={p.id}
@@ -475,11 +647,11 @@ export default function PapersPage() {
                         }
                         className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-accent-hover"
                       >
-                        {hasCached && (
+                        {hasAbstractCached && (
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
                         )}
                         <Sparkles className="h-3.5 w-3.5" />
-                        {hasCached ? "查看精读" : "AI 翻译与精读"}
+                        {hasAbstractCached ? "查看精读" : "AI 翻译与精读"}
                       </button>
                       <button
                         onClick={() =>
@@ -493,11 +665,14 @@ export default function PapersPage() {
                             mode: "fulltext",
                           })
                         }
-                        title="拉取 arXiv HTML 全文做更深入的方法与实验核验"
+                        title="拉取 arXiv HTML 分章节全文与实验表做深度精读"
                         className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-muted transition hover:text-ink"
                       >
+                        {hasFulltextCached && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        )}
                         <BookOpen className="h-3.5 w-3.5" />
-                        全文
+                        {hasFulltextCached ? "查看全文精读" : "全文精读"}
                       </button>
                     </div>
                   </div>
@@ -523,6 +698,16 @@ export default function PapersPage() {
                     >
                       arXiv 原文 <ExternalLink className="h-3 w-3" />
                     </a>
+                    {p.arxivId && (
+                      <a
+                        href={`https://arxiv.org/html/${p.arxivId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-ink-muted hover:text-accent"
+                      >
+                        HTML 全文 <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
                     {p.githubRepo && (
                       <a
                         href={p.githubRepo}

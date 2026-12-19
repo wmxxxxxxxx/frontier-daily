@@ -79,15 +79,19 @@ export async function GET(req: Request) {
   }
 
   // Load star history snapshots for mini sparklines
+  const sparkDays = window === "1d" ? 7 : window === "30d" ? 30 : 14;
   const snapshots = db
     .select()
     .from(schema.repoStarSnapshots)
     .orderBy(schema.repoStarSnapshots.snapshotDate)
     .all();
-  const sparkMap = new Map<string, Array<{ date: string; stars: number }>>();
+  const sparkMap = new Map<
+    string,
+    Array<{ date: string; stars: number; delta: number }>
+  >();
   for (const s of snapshots) {
     const arr = sparkMap.get(s.repoId) || [];
-    arr.push({ date: s.snapshotDate, stars: s.totalStars });
+    arr.push({ date: s.snapshotDate, stars: s.totalStars, delta: s.dailyDelta });
     sparkMap.set(s.repoId, arr);
   }
 
@@ -119,7 +123,26 @@ export async function GET(req: Request) {
       tags: safeJsonParse<string[]>(r.tagsJson, []),
       isCuratedList: r.isCuratedList === 1,
       hasAnalysis: analyses.has(r.repoId),
-      sparkline: (sparkMap.get(r.repoId) || []).slice(-14),
+      sparkline: (() => {
+        const pts = (sparkMap.get(r.repoId) || []).slice(-sparkDays);
+        if (pts.length >= 2) return pts;
+        if (r.starsDelta > 0 && r.totalStars > 0) {
+          return [
+            {
+              date: "start",
+              stars: Math.max(0, r.totalStars - r.starsDelta),
+              delta: 0,
+            },
+            {
+              date: latestSnap.d,
+              stars: r.totalStars,
+              delta: r.starsDelta,
+            },
+          ];
+        }
+        return pts;
+      })(),
+      sparklineEstimated: (sparkMap.get(r.repoId) || []).length < 2 && r.starsDelta > 0,
     }));
 
   return NextResponse.json(

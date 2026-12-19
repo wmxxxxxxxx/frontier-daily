@@ -34,8 +34,13 @@ const UpdateSchema = z.object({
   githubToken: z.string().optional(),
   clearGithubToken: z.boolean().optional(),
   openalexApiKey: z.string().optional(),
+  artificialAnalysisApiKey: z.string().optional(),
+  clearArtificialAnalysisApiKey: z.boolean().optional(),
   linuxdoApiKey: z.string().optional(),
+  clearLinuxdoApiKey: z.boolean().optional(),
   linuxdoApiUsername: z.string().optional(),
+  linuxdoFeedUrl: z.string().optional(),
+  linuxdoBaseUrl: z.string().optional(),
 });
 
 function getTokenStats() {
@@ -124,11 +129,30 @@ export async function PUT(req: Request) {
   if (d.openalexApiKey !== undefined && d.openalexApiKey.trim() !== "") {
     upsertSetting("openalex_api_key", d.openalexApiKey.trim());
   }
-  if (d.linuxdoApiKey !== undefined && d.linuxdoApiKey.trim() !== "") {
+  if (d.clearArtificialAnalysisApiKey) {
+    upsertSetting("artificial_analysis_api_key", "");
+  } else if (
+    d.artificialAnalysisApiKey !== undefined &&
+    d.artificialAnalysisApiKey.trim() !== ""
+  ) {
+    upsertSetting("artificial_analysis_api_key", d.artificialAnalysisApiKey.trim());
+  }
+  if (d.clearLinuxdoApiKey) {
+    upsertSetting("linuxdo_api_key", "");
+  } else if (d.linuxdoApiKey !== undefined && d.linuxdoApiKey.trim() !== "") {
     upsertSetting("linuxdo_api_key", d.linuxdoApiKey.trim());
   }
   if (d.linuxdoApiUsername !== undefined) {
     upsertSetting("linuxdo_api_username", d.linuxdoApiUsername.trim());
+  }
+  if (d.linuxdoFeedUrl !== undefined) {
+    upsertSetting("linuxdo_feed_url", d.linuxdoFeedUrl.trim());
+  }
+  if (d.linuxdoBaseUrl !== undefined) {
+    upsertSetting(
+      "linuxdo_base_url",
+      d.linuxdoBaseUrl.trim() || "https://linux.do"
+    );
   }
 
   return NextResponse.json({

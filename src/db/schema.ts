@@ -74,6 +74,62 @@ export const modelRankings = sqliteTable(
   ]
 );
 
+export const modelValueMetrics = sqliteTable(
+  "model_value_metrics",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    source: text("source").notNull(), // artificial_analysis | lmarena_openrouter
+    slug: text("slug").notNull(),
+    modelName: text("model_name").notNull(),
+    organization: text("organization").notNull().default(""),
+    isOpenSource: integer("is_open_source").notNull().default(0),
+    qualityScore: real("quality_score").notNull(),
+    qualityMetric: text("quality_metric").notNull(), // aa_intelligence_index | lmarena_elo
+    codingScore: real("coding_score"),
+    mathScore: real("math_score"),
+    priceInput1m: real("price_input_1m").notNull().default(0),
+    priceOutput1m: real("price_output_1m").notNull().default(0),
+    priceBlended1m: real("price_blended_1m").notNull().default(0),
+    tokensPerSecond: real("tokens_per_second"),
+    ttftSeconds: real("ttft_seconds"),
+    contextLength: integer("context_length"),
+    isParetoOptimal: integer("is_pareto_optimal").notNull().default(0),
+    snapshotDate: text("snapshot_date").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_model_value").on(
+      table.source,
+      table.slug,
+      table.snapshotDate
+    ),
+    index("idx_model_value_source_date").on(table.source, table.snapshotDate),
+  ]
+);
+
+export const emergingKeywords = sqliteTable(
+  "emerging_keywords",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    windowKey: text("window_key").notNull(), // 30d | 90d | 365d | venues
+    termKey: text("term_key").notNull(),
+    term: text("term").notNull(), // Strictly original English term
+    paperCount: integer("paper_count").notNull(),
+    totalPapers: integer("total_papers").notNull(),
+    penetrationPct: real("penetration_pct").notNull(),
+    prevPenetrationPct: real("prev_penetration_pct").notNull().default(0),
+    deltaPct: real("delta_pct").notNull().default(0),
+    growthRatio: real("growth_ratio").notNull().default(1),
+    isNew: integer("is_new").notNull().default(0),
+    venuesJson: text("venues_json").notNull().default("[]"),
+    samplePapersJson: text("sample_papers_json").notNull().default("[]"),
+    computedAt: text("computed_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_emerging_keyword").on(table.windowKey, table.termKey),
+  ]
+);
+
 export const modelBreakouts = sqliteTable("model_breakouts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   modelName: text("model_name").notNull(),
@@ -209,6 +265,7 @@ export const repoStarSnapshots = sqliteTable(
       .notNull()
       .references(() => githubRepos.id, { onDelete: "cascade" }),
     totalStars: integer("total_stars").notNull(),
+    dailyDelta: integer("daily_delta").notNull().default(0),
     snapshotDate: text("snapshot_date").notNull(),
   },
   (table) => [
@@ -234,6 +291,7 @@ export const communityPosts = sqliteTable(
     tagsJson: text("tags_json").notNull().default("[]"),
     clusterTopic: text("cluster_topic"),
     takeawayZh: text("takeaway_zh"),
+    debatePointsJson: text("debate_points_json").notNull().default("[]"),
     isChineseSource: integer("is_chinese_source").notNull().default(0),
     fetchedAt: text("fetched_at").notNull(),
   },
@@ -250,6 +308,7 @@ export const communityClusters = sqliteTable(
     clusterDate: text("cluster_date").notNull(),
     topicZh: text("topic_zh").notNull(),
     summaryZh: text("summary_zh").notNull(),
+    sourcesJson: text("sources_json").notNull().default("[]"),
     debatePointsJson: text("debate_points_json").notNull().default("[]"),
     postIdsJson: text("post_ids_json").notNull().default("[]"),
     totalHeat: integer("total_heat").notNull().default(0),

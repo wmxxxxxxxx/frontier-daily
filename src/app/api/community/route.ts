@@ -76,6 +76,7 @@ export async function GET(req: Request) {
       tags: safeJsonParse<string[]>(p.tagsJson, []),
       clusterTopic: p.clusterTopic,
       takeawayZh: p.takeawayZh,
+      debatePoints: safeJsonParse<string[]>(p.debatePointsJson, []),
       isChineseSource: p.isChineseSource === 1,
       hasAnalysis: analyses.has(p.id),
     }));
@@ -86,6 +87,8 @@ export async function GET(req: Request) {
     .orderBy(desc(schema.communityClusters.clusterDate))
     .get();
 
+  const KNOWN_SOURCES = new Set(["hn", "lobsters", "v2ex", "linuxdo"]);
+
   const clusters = latestClusterDate
     ? db
         .select()
@@ -93,21 +96,72 @@ export async function GET(req: Request) {
         .where(eq(schema.communityClusters.clusterDate, latestClusterDate.d))
         .orderBy(desc(schema.communityClusters.totalHeat))
         .all()
-        .map((c) => ({
-          id: c.id,
-          topicZh: c.topicZh,
-          summaryZh: c.summaryZh,
-          sources: safeJsonParse<string[]>(c.debatePointsJson, []),
-          postIds: safeJsonParse<string[]>(c.postIdsJson, []),
-          totalHeat: c.totalHeat,
-        }))
+        .map((c) => {
+          const parsedSources = safeJsonParse<string[]>(c.sourcesJson, []);
+          const legacyArr = safeJsonParse<string[]>(c.debatePointsJson, []);
+          const isLegacySourceList =
+            parsedSources.length === 0 &&
+            legacyArr.length > 0 &&
+            legacyArr.every((x) => KNOWN_SOURCES.has(x));
+          const sources = isLegacySourceList ? legacyArr : parsedSources;
+          const debatePoints = isLegacySourceList ? [] : legacyArr;
+          const postIds = safeJsonParse<string[]>(c.postIdsJson, []);
+          return {
+            id: c.id,
+            topicZh: c.topicZh,
+            summaryZh: c.summaryZh,
+            sources,
+            debatePoints,
+            isCrossPlatform: sources.length >= 2,
+            postIds,
+            postCount: postIds.length,
+            totalHeat: c.totalHeat,
+          };
+        })
     : [];
+
+  const latestRun = db
+    .select()
+    .from(schema.syncRuns)
+    .where(eq(schema.syncRuns.source, "community"))
+    .orderBy(desc(schema.syncRuns.id))
+    .get();
+
+  const errSegments = (latestRun?.errorMessage || "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const linuxdoErr =
+    errSegments.find((s) => s.toLowerCase().includes("linux.do")) || null;
+  const v2exErr =
+    errSegments.find((s) => s.toLowerCase().includes("v2ex")) || null;
+
+  const sourceStatus: Record<string, { ok: boolean; message: string | null }> = {
+    hn: { ok: sourceCounts.hn > 0, message: null },
+    lobsters: { ok: sourceCounts.lobsters > 0, message: null },
+    v2ex: {
+      ok: sourceCounts.v2ex > 0,
+      message:
+        sourceCounts.v2ex > 0
+          ? null
+          : v2exErr || "直连受限，可在 Docker Compose 中配置本地代理访问",
+    },
+    linuxdo: {
+      ok: sourceCounts.linuxdo > 0,
+      message:
+        sourceCounts.linuxdo > 0
+          ? null
+          : linuxdoErr ||
+            "尚未拉取到 Linux.do 帖子，可在设置中配置授权 RSS/镜像地址或本地代理",
+    },
+  };
 
   return NextResponse.json(
     {
       source,
       window,
       sourceCounts,
+      sourceStatus,
       clusters,
       items,
     },

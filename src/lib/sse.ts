@@ -221,6 +221,7 @@ export function createAnalysisSseResponse(params: {
   promptVersion?: string;
   force?: boolean;
   metaNote?: string;
+  maxTokens?: number;
   buildPrompt: () => Promise<{
     system: string;
     user: string;
@@ -296,7 +297,7 @@ export function createAnalysisSseResponse(params: {
         system: prompt.system,
         user: prompt.user,
         taskType: prompt.taskType,
-        maxTokens: 4096,
+        maxTokens: params.maxTokens ?? 4096,
       })) {
         if (chunk.type === "thinking") {
           job.thinkingChars = chunk.chars;

@@ -21,8 +21,11 @@ export interface EffectiveSettings {
   hideCuratedGithubLists: boolean;
   githubToken: string;
   openalexApiKey: string;
+  artificialAnalysisApiKey: string;
   linuxdoApiKey: string;
   linuxdoApiUsername: string;
+  linuxdoFeedUrl: string;
+  linuxdoBaseUrl: string;
 }
 
 export interface MaskedSettings {
@@ -40,8 +43,12 @@ export interface MaskedSettings {
   githubTokenSet: boolean;
   githubTokenMasked: string;
   openalexApiKeySet: boolean;
+  artificialAnalysisApiKeySet: boolean;
+  artificialAnalysisApiKeyMasked: string;
   linuxdoApiKeySet: boolean;
   linuxdoApiUsername: string;
+  linuxdoFeedUrl: string;
+  linuxdoBaseUrl: string;
 }
 
 const SETTING_KEYS = [
@@ -57,8 +64,11 @@ const SETTING_KEYS = [
   "hide_curated_github_lists",
   "github_token",
   "openalex_api_key",
+  "artificial_analysis_api_key",
   "linuxdo_api_key",
   "linuxdo_api_username",
+  "linuxdo_feed_url",
+  "linuxdo_base_url",
 ] as const;
 
 function normalizeEffort(
@@ -126,6 +136,11 @@ export function getEffectiveSettings(): EffectiveSettings {
       process.env.OPENALEX_API_KEY ??
       ""
     ).trim(),
+    artificialAnalysisApiKey: (
+      saved.artificial_analysis_api_key ??
+      process.env.ARTIFICIAL_ANALYSIS_API_KEY ??
+      ""
+    ).trim(),
     linuxdoApiKey: (
       saved.linuxdo_api_key ??
       process.env.LINUXDO_API_KEY ??
@@ -136,6 +151,18 @@ export function getEffectiveSettings(): EffectiveSettings {
       process.env.LINUXDO_API_USERNAME ??
       ""
     ).trim(),
+    linuxdoFeedUrl: (
+      saved.linuxdo_feed_url ??
+      process.env.LINUXDO_FEED_URL ??
+      ""
+    ).trim(),
+    linuxdoBaseUrl: (
+      saved.linuxdo_base_url ||
+      process.env.LINUXDO_BASE_URL ||
+      "https://linux.do"
+    )
+      .trim()
+      .replace(/\/+$/, ""),
   };
 }
 
@@ -156,8 +183,12 @@ export function getMaskedSettings(): MaskedSettings {
     githubTokenSet: Boolean(s.githubToken),
     githubTokenMasked: maskSecret(s.githubToken),
     openalexApiKeySet: Boolean(s.openalexApiKey),
+    artificialAnalysisApiKeySet: Boolean(s.artificialAnalysisApiKey),
+    artificialAnalysisApiKeyMasked: maskSecret(s.artificialAnalysisApiKey),
     linuxdoApiKeySet: Boolean(s.linuxdoApiKey),
     linuxdoApiUsername: s.linuxdoApiUsername,
+    linuxdoFeedUrl: s.linuxdoFeedUrl,
+    linuxdoBaseUrl: s.linuxdoBaseUrl,
   };
 }
 

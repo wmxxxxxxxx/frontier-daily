@@ -1,9 +1,15 @@
+import * as cheerio from "cheerio";
 import { eq, desc, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { chatCompletionJSON } from "@/lib/llm/client";
 import { getEffectiveSettings, isLlmConfigured } from "@/lib/llm/config";
-import { COMMUNITY_BATCH_SYSTEM, COMMUNITY_TOP5_SYSTEM } from "@/lib/llm/prompts";
 import {
+  COMMUNITY_BATCH_SYSTEM,
+  COMMUNITY_CROSS_CLUSTER_SYSTEM,
+  COMMUNITY_TOP5_SYSTEM,
+} from "@/lib/llm/prompts";
+import {
+  daysAgoDateStr,
   fetchWithTimeout,
   todayDateStr,
   truncateText,
@@ -164,19 +170,24 @@ async function fetchV2ex(): Promise<RawCommunityPost[]> {
     });
 }
 
-async function fetchLinuxDo(): Promise<RawCommunityPost[]> {
-  const settings = getEffectiveSettings();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (settings.linuxdoApiKey && settings.linuxdoApiUsername) {
-    headers["Api-Key"] = settings.linuxdoApiKey;
-    headers["Api-Username"] = settings.linuxdoApiUsername;
+function isCloudflareChallenge(res: Response, bodyText: string): boolean {
+  const server = (res.headers.get("server") || "").toLowerCase();
+  const mitigated = res.headers.get("cf-mitigated") || "";
+  if (mitigated) return true;
+  if (
+    res.status === 403 &&
+    (bodyText.includes("Just a moment") ||
+      bodyText.includes("cf-browser-verification") ||
+      bodyText.includes("Enable JavaScript and cookies to continue") ||
+      (server.includes("cloudflare") && bodyText.includes("<html")))
+  ) {
+    return true;
   }
-  const res = await fetchWithTimeout("https://linux.do/top.json?period=daily", {
-    timeoutMs: 8000,
-    headers,
-  });
-  if (!res.ok) throw new Error(`Linux.do HTTP ${res.status}`);
-  const data = (await res.json()) as {
+  return false;
+}
+
+function parseDiscourseTopicsJson(
+  data: {
     topic_list?: {
       topics?: Array<{
         id: number;
@@ -189,12 +200,14 @@ async function fetchLinuxDo(): Promise<RawCommunityPost[]> {
         tags?: string[];
       }>;
     };
-  };
+  },
+  baseUrl: string
+): RawCommunityPost[] {
   return (data.topic_list?.topics || [])
     .filter((t) => t.id && t.title)
-    .slice(0, 10)
+    .slice(0, 15)
     .map((t) => {
-      const discussionUrl = `https://linux.do/t/${t.slug || "topic"}/${t.id}`;
+      const discussionUrl = `${baseUrl}/t/${t.slug || "topic"}/${t.id}`;
       return {
         id: `linuxdo:${t.id}`,
         source: "linuxdo" as const,
@@ -204,12 +217,176 @@ async function fetchLinuxDo(): Promise<RawCommunityPost[]> {
         discussionUrl,
         author: "",
         nodeOrTag: (t.tags || []).slice(0, 2).join(", ") || "Linux.do",
-        score: t.like_count ?? t.views ?? 0,
+        score: t.like_count ?? Math.min(300, Math.round((t.views ?? 0) / 10)),
         commentsCount: Math.max(0, (t.posts_count ?? 1) - 1),
         publishedAt: t.created_at || new Date().toISOString(),
         isChineseSource: true,
       };
     });
+}
+
+function parseLinuxDoRss(xml: string): RawCommunityPost[] {
+  const $ = cheerio.load(xml, { xmlMode: true });
+  const posts: RawCommunityPost[] = [];
+  $("item, entry").each((_, el) => {
+    if (posts.length >= 15) return;
+    const title = $(el).find("title").first().text().trim();
+    const rawLink =
+      $(el).find("link").first().text().trim() ||
+      $(el).find("link").first().attr("href")?.trim() ||
+      "";
+    const guid = $(el).find("guid, id").first().text().trim();
+    const idMatch =
+      rawLink.match(/\/t\/(?:[^/]+\/)?(\d+)/) || guid.match(/(\d{4,})/);
+    const externalId = idMatch?.[1] || guid.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
+    if (!title || !externalId || !rawLink) return;
+    const author =
+      $(el).find("dc\\:creator, creator, author name, author").first().text().trim() || "";
+    const category = $(el).find("category").first().text().trim() || "Linux.do";
+    const pubDateRaw = $(el).find("pubDate, updated, published").first().text().trim();
+    const parsedTs = pubDateRaw ? Date.parse(pubDateRaw) : NaN;
+    posts.push({
+      id: `linuxdo:${externalId}`,
+      source: "linuxdo",
+      externalId,
+      title,
+      url: rawLink,
+      discussionUrl: rawLink,
+      author,
+      nodeOrTag: category.slice(0, 32),
+      score: 10,
+      commentsCount: 0,
+      publishedAt: Number.isNaN(parsedTs)
+        ? new Date().toISOString()
+        : new Date(parsedTs).toISOString(),
+      isChineseSource: true,
+    });
+  });
+  return posts;
+}
+
+async function fetchLinuxDo(): Promise<RawCommunityPost[]> {
+  const settings = getEffectiveSettings();
+  const baseUrl = (settings.linuxdoBaseUrl || "https://linux.do").replace(/\/+$/, "");
+  const headers: Record<string, string> = { Accept: "application/json, application/rss+xml, text/xml" };
+  if (settings.linuxdoApiKey && settings.linuxdoApiUsername) {
+    headers["Api-Key"] = settings.linuxdoApiKey;
+    headers["Api-Username"] = settings.linuxdoApiUsername;
+  }
+
+  // 1. User-configured custom RSS / Atom / JSON feed (e.g. authorized RSS with api_key or self-hosted RSSHub/mirror)
+  if (settings.linuxdoFeedUrl) {
+    const res = await fetchWithTimeout(settings.linuxdoFeedUrl, {
+      timeoutMs: 10000,
+      headers,
+    });
+    const text = await res.text();
+    if (isCloudflareChallenge(res, text)) {
+      throw new Error(
+        "Cloudflare 人机校验拦截了自定义 Linux.do 地址（请检查镜像或本地代理配置）"
+      );
+    }
+    if (!res.ok) throw new Error(`Linux.do Feed HTTP ${res.status}`);
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{")) {
+      const parsed = parseDiscourseTopicsJson(JSON.parse(trimmed), baseUrl);
+      if (parsed.length > 0) return parsed;
+    }
+    const rssParsed = parseLinuxDoRss(text);
+    if (rssParsed.length > 0) return rssParsed;
+    throw new Error("自定义 Linux.do Feed 未解析出有效帖子");
+  }
+
+  // 2. Discourse JSON endpoints (/top.json -> /latest.json)
+  let lastErr: Error | null = null;
+  let hitCloudflare = false;
+  for (const path of ["/top.json?period=daily", "/latest.json"]) {
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}${path}`, {
+        timeoutMs: 8000,
+        headers: { ...headers, Accept: "application/json" },
+      });
+      const text = await res.text();
+      if (isCloudflareChallenge(res, text)) {
+        hitCloudflare = true;
+        break;
+      }
+      if (!res.ok) {
+        lastErr = new Error(`Linux.do HTTP ${res.status}`);
+        continue;
+      }
+      const data = JSON.parse(text);
+      const parsed = parseDiscourseTopicsJson(data, baseUrl);
+      if (parsed.length > 0) return parsed;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  if (hitCloudflare) {
+    throw new Error(
+      "Cloudflare 人机校验拦截了匿名直连（请在设置中配置 Linux.do 授权 RSS/镜像地址、API Key 或本地代理）"
+    );
+  }
+
+  // 3. Native Discourse RSS fallback (when JSON returned non-CF 401/403 or empty)
+  for (const path of ["/top.rss", "/latest.rss"]) {
+    try {
+      const qs = settings.linuxdoApiKey
+        ? `?api_key=${encodeURIComponent(settings.linuxdoApiKey)}`
+        : "";
+      const res = await fetchWithTimeout(`${baseUrl}${path}${qs}`, {
+        timeoutMs: 8000,
+        headers: { Accept: "application/rss+xml, text/xml" },
+      });
+      const text = await res.text();
+      if (isCloudflareChallenge(res, text)) {
+        throw new Error(
+          "Cloudflare 人机校验拦截了匿名直连（请在设置中配置 Linux.do 授权 RSS/镜像地址、API Key 或本地代理）"
+        );
+      }
+      if (!res.ok) {
+        lastErr = new Error(`Linux.do RSS HTTP ${res.status}`);
+        continue;
+      }
+      const parsed = parseLinuxDoRss(text);
+      if (parsed.length > 0) return parsed;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  throw lastErr || new Error("Linux.do 暂无可用数据");
+}
+
+function cleanHtmlComment(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface HnItemNode {
+  text?: string;
+  author?: string;
+  points?: number | null;
+  children?: HnItemNode[];
+}
+
+function countDescendants(node: HnItemNode): number {
+  if (!Array.isArray(node.children) || node.children.length === 0) return 0;
+  let total = 0;
+  for (const child of node.children) {
+    if (child.text) total++;
+    total += countDescendants(child);
+  }
+  return total;
 }
 
 export async function fetchPostComments(
@@ -224,24 +401,52 @@ export async function fetchPostComments(
         { timeoutMs: 12000 }
       );
       if (!res.ok) return [];
-      const data = (await res.json()) as {
-        children?: Array<{ text?: string; author?: string; points?: number }>;
-      };
-      return (data.children || [])
-        .filter((c) => c.text && c.text.trim().length > 20)
-        .slice(0, maxComments)
+      const data = (await res.json()) as HnItemNode;
+      const out: string[] = [];
+
+      // Include OP self-text for Ask HN / Show HN posts
+      if (data.text && data.text.trim().length > 20) {
+        out.push(
+          truncateText(`[OP ${data.author || "author"}]: ${cleanHtmlComment(data.text)}`, 500)
+        );
+      }
+
+      // Rank top-level comments by reply thread activity + substance
+      const ranked = (data.children || [])
+        .filter((c) => c.text && cleanHtmlComment(c.text).length > 25)
         .map((c) => {
-          const clean = c
-            .text!.replace(/<[^>]+>/g, " ")
-            .replace(/&gt;/g, ">")
-            .replace(/&lt;/g, "<")
-            .replace(/&amp;/g, "&")
-            .replace(/&#x27;/g, "'")
-            .replace(/&quot;/g, '"')
-            .replace(/\s+/g, " ")
-            .trim();
-          return truncateText(`[${c.author || "user"}]: ${clean}`, 500);
-        });
+          const descCount = countDescendants(c);
+          const clean = cleanHtmlComment(c.text!);
+          const score = descCount * 10 + Math.min(8, clean.length / 120) + (c.points ?? 0);
+          return { node: c, clean, descCount, score };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, maxComments);
+
+      for (let i = 0; i < ranked.length; i++) {
+        const item = ranked[i];
+        const replyMeta = item.descCount > 0 ? ` (${item.descCount} 回复)` : "";
+        out.push(
+          truncateText(`[${item.node.author || "user"}${replyMeta}]: ${item.clean}`, 460)
+        );
+        // Include highest-activity direct reply on top 3 threads to surface real debate
+        if (i < 3 && Array.isArray(item.node.children) && item.node.children.length > 0) {
+          const bestReply = item.node.children
+            .filter((r) => r.text && cleanHtmlComment(r.text).length > 20)
+            .map((r) => ({
+              author: r.author || "user",
+              clean: cleanHtmlComment(r.text!),
+              weight: countDescendants(r) * 5 + Math.min(4, r.text!.length / 120),
+            }))
+            .sort((a, b) => b.weight - a.weight)[0];
+          if (bestReply) {
+            out.push(
+              truncateText(`  ↳ [${bestReply.author}]: ${bestReply.clean}`, 300)
+            );
+          }
+        }
+      }
+      return out;
     }
     if (source === "lobsters") {
       const res = await fetchWithTimeout(
@@ -262,11 +467,8 @@ export async function fetchPostComments(
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
         .slice(0, maxComments)
         .map((c) => {
-          const txt = (c.comment_plain || c.comment || "")
-            .replace(/<[^>]+>/g, " ")
-            .replace(/\s+/g, " ")
-            .trim();
-          return truncateText(`[${c.commenting_user || "user"}]: ${txt}`, 500);
+          const txt = cleanHtmlComment(c.comment_plain || c.comment || "");
+          return truncateText(`[${c.commenting_user || "user"}]: ${txt}`, 460);
         });
     }
     if (source === "v2ex") {
@@ -285,9 +487,64 @@ export async function fetchPostComments(
         .map((r) =>
           truncateText(
             `[${r.member?.username || "user"}]: ${r.content!.replace(/\s+/g, " ")}`,
-            500
+            460
           )
         );
+    }
+    if (source === "linuxdo") {
+      const settings = getEffectiveSettings();
+      const baseUrl = (settings.linuxdoBaseUrl || "https://linux.do").replace(/\/+$/, "");
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (settings.linuxdoApiKey && settings.linuxdoApiUsername) {
+        headers["Api-Key"] = settings.linuxdoApiKey;
+        headers["Api-Username"] = settings.linuxdoApiUsername;
+      }
+      const res = await fetchWithTimeout(`${baseUrl}/t/${externalId}.json`, {
+        timeoutMs: 10000,
+        headers,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        post_stream?: {
+          posts?: Array<{
+            post_number?: number;
+            username?: string;
+            cooked?: string;
+            score?: number;
+            reads?: number;
+            actions_summary?: Array<{ id?: number; count?: number }>;
+          }>;
+        };
+      };
+      const posts = data.post_stream?.posts || [];
+      const out: string[] = [];
+      const op = posts.find((p) => p.post_number === 1);
+      if (op?.cooked) {
+        out.push(truncateText(`[OP ${op.username || "author"}]: ${cleanHtmlComment(op.cooked)}`, 460));
+      }
+      const replies = posts
+        .filter((p) => (p.post_number ?? 1) > 1 && p.cooked)
+        .map((p) => {
+          const likes =
+            p.actions_summary?.find((a) => a.id === 2)?.count ?? p.score ?? 0;
+          return {
+            username: p.username || "user",
+            text: cleanHtmlComment(p.cooked!),
+            likes,
+          };
+        })
+        .filter((r) => r.text.length > 15)
+        .sort((a, b) => b.likes - a.likes)
+        .slice(0, maxComments);
+      for (const r of replies) {
+        out.push(
+          truncateText(
+            `[${r.username}${r.likes > 0 ? ` ♥${r.likes}` : ""}]: ${r.text}`,
+            420
+          )
+        );
+      }
+      return out;
     }
   } catch {
     return [];
@@ -469,22 +726,34 @@ export async function collectCommunity(): Promise<{
     }
   }
 
-  // Layer 2: Summarize comments ONLY for Top 5 hottest posts (unless disabled in Settings)
+  // Layer 2: Summarize high-voted comments & debate points for Top 6 hottest posts (unless disabled in Settings)
   if (isLlmConfigured() && !settings.skipCommunityTop5Summary) {
     const recent = db
       .select()
       .from(schema.communityPosts)
       .orderBy(desc(schema.communityPosts.fetchedAt))
-      .limit(40)
+      .limit(50)
       .all();
 
-    const top5 = recent
-      .sort((a, b) => heatValue(b) - heatValue(a))
-      .slice(0, 5)
-      .filter((p) => !p.takeawayZh);
+    const prioritized = recent
+      .filter((p) => {
+        if (!p.takeawayZh) return true;
+        try {
+          const dp = JSON.parse(p.debatePointsJson || "[]");
+          return !Array.isArray(dp) || dp.length === 0;
+        } catch {
+          return true;
+        }
+      })
+      .sort((a, b) => {
+        const aHnBonus = a.source === "hn" && a.commentsCount >= 30 ? 220 : 0;
+        const bHnBonus = b.source === "hn" && b.commentsCount >= 30 ? 220 : 0;
+        return heatValue(b) + bHnBonus - (heatValue(a) + aHnBonus);
+      })
+      .slice(0, 6);
 
-    for (const post of top5) {
-      const comments = await fetchPostComments(post.source, post.externalId, 5);
+    for (const post of prioritized) {
+      const comments = await fetchPostComments(post.source, post.externalId, 6);
       if (comments.length === 0) continue;
       try {
         const res = await chatCompletionJSON<{
@@ -494,71 +763,178 @@ export async function collectCommunity(): Promise<{
           tier: "fast",
           taskType: "community_layer2_top5",
           system: COMMUNITY_TOP5_SYSTEM,
-          user: `标题：${post.titleZh || post.title}\n来源：${post.source}\n高赞评论摘录：\n${comments.join("\n")}`,
-          maxTokens: 600,
+          user: `标题：${post.titleZh || post.title}\n来源：${post.source}\n高赞评论与回复交锋摘录：\n${comments.join("\n")}`,
+          maxTokens: 700,
         });
         if (res.data?.takeawayZh) {
+          const pts = Array.isArray(res.data.debatePoints)
+            ? res.data.debatePoints
+                .map((x) => String(x).trim())
+                .filter(Boolean)
+                .slice(0, 3)
+            : [];
           db.update(schema.communityPosts)
-            .set({ takeawayZh: res.data.takeawayZh.trim() })
+            .set({
+              takeawayZh: res.data.takeawayZh.trim(),
+              debatePointsJson: JSON.stringify(pts),
+            })
             .where(eq(schema.communityPosts.id, post.id))
             .run();
         }
       } catch (err) {
         errors.push(
-          `社区 Top5 摘要(${post.id}): ${err instanceof Error ? err.message : String(err)}`
+          `社区热评摘要(${post.id}): ${err instanceof Error ? err.message : String(err)}`
         );
       }
     }
   }
 
-  // Rebuild today's topic clusters from DB posts that share clusterTopic
-  const latestPosts = db
+  // Layer 1.5: Cross-platform topic clustering (single fast LLM call or zero-token URL/ID fallback)
+  const cutoff72h = daysAgoDateStr(4);
+  const recentForCluster = db
     .select()
     .from(schema.communityPosts)
     .orderBy(desc(schema.communityPosts.fetchedAt))
-    .limit(50)
-    .all();
+    .limit(60)
+    .all()
+    .filter((p) => p.publishedAt.slice(0, 10) >= cutoff72h)
+    .sort((a, b) => heatValue(b) - heatValue(a))
+    .slice(0, 32);
 
-  const clusterGroups = new Map<string, typeof latestPosts>();
-  for (const p of latestPosts) {
-    const topic = (p.clusterTopic || "").trim();
-    if (!topic) continue;
-    const arr = clusterGroups.get(topic) || [];
-    arr.push(p);
-    clusterGroups.set(topic, arr);
+  const postById = new Map(recentForCluster.map((p) => [p.id, p]));
+  let builtClusters: Array<{
+    topicZh: string;
+    summaryZh: string;
+    debatePoints: string[];
+    sources: string[];
+    postIds: string[];
+    totalHeat: number;
+  }> = [];
+
+  if (isLlmConfigured() && recentForCluster.length >= 6) {
+    try {
+      const res = await chatCompletionJSON<{
+        clusters?: Array<{
+          topicZh?: string;
+          summaryZh?: string;
+          debatePoints?: string[];
+          postIds?: string[];
+        }>;
+      }>({
+        tier: "fast",
+        taskType: "community_cross_cluster",
+        system: COMMUNITY_CROSS_CLUSTER_SYSTEM,
+        user: JSON.stringify(
+          recentForCluster.map((p) => ({
+            id: p.id,
+            source: p.source,
+            title: p.titleZh || p.title,
+            score: p.score,
+            comments: p.commentsCount,
+            url: p.url,
+          }))
+        ),
+        maxTokens: 1400,
+      });
+
+      const rawClusters = res.data?.clusters || [];
+      builtClusters = rawClusters
+        .map((c) => {
+          const validIds = Array.from(
+            new Set((c.postIds || []).filter((id) => postById.has(id)))
+          );
+          if (!c.topicZh || validIds.length === 0) return null;
+          const posts = validIds.map((id) => postById.get(id)!);
+          const sources = Array.from(new Set(posts.map((p) => p.source)));
+          const debatePoints = Array.isArray(c.debatePoints)
+            ? c.debatePoints
+                .map((x) => String(x).trim())
+                .filter(Boolean)
+                .slice(0, 3)
+            : [];
+          return {
+            topicZh: c.topicZh.trim(),
+            summaryZh: (c.summaryZh || "").trim(),
+            debatePoints,
+            sources,
+            postIds: validIds,
+            totalHeat: Math.round(posts.reduce((sum, p) => sum + heatValue(p), 0)),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => {
+          const aCross = a.sources.length >= 2 ? 1 : 0;
+          const bCross = b.sources.length >= 2 ? 1 : 0;
+          if (aCross !== bCross) return bCross - aCross;
+          return b.totalHeat - a.totalHeat;
+        })
+        .slice(0, 5);
+    } catch (err) {
+      errors.push(
+        `跨平台话题聚类: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  // Zero-token deterministic fallback (same normalized URL / arXiv ID / GitHub repo / clusterTopic)
+  if (builtClusters.length === 0) {
+    const groups = new Map<string, typeof recentForCluster>();
+    const normalizeKey = (p: (typeof recentForCluster)[number]) => {
+      const url = p.url || "";
+      const arxiv = url.match(/arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5})/i);
+      if (arxiv?.[1]) return `arXiv ${arxiv[1]}`;
+      const gh = url.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+      if (gh?.[1]) return gh[1];
+      if (p.clusterTopic && p.clusterTopic.trim()) return p.clusterTopic.trim();
+      return "";
+    };
+    for (const p of recentForCluster) {
+      const key = normalizeKey(p);
+      if (!key) continue;
+      const arr = groups.get(key) || [];
+      arr.push(p);
+      groups.set(key, arr);
+    }
+    builtClusters = Array.from(groups.entries())
+      .map(([topicZh, posts]) => ({
+        topicZh,
+      summaryZh:
+        posts.find((p) => p.takeawayZh)?.takeawayZh ||
+        Array.from(new Set(posts.map((p) => p.titleZh || p.title))).slice(0, 2).join("；"),
+        debatePoints: [] as string[],
+        sources: Array.from(new Set(posts.map((p) => p.source))),
+        postIds: posts.map((p) => p.id),
+        totalHeat: Math.round(posts.reduce((sum, p) => sum + heatValue(p), 0)),
+      }))
+      .filter((c) => c.postIds.length >= 2 || c.sources.length >= 2)
+      .sort((a, b) => b.totalHeat - a.totalHeat)
+      .slice(0, 4);
   }
 
   db.delete(schema.communityClusters)
     .where(eq(schema.communityClusters.clusterDate, today))
     .run();
 
-  const builtClusters = Array.from(clusterGroups.entries())
-    .map(([topicZh, posts]) => ({
-      topicZh,
-      posts,
-      totalHeat: posts.reduce((sum, p) => sum + heatValue(p), 0),
-    }))
-    .filter((c) => c.posts.length >= 2 || c.posts.some((p) => Boolean(p.takeawayZh)))
-    .sort((a, b) => b.totalHeat - a.totalHeat)
-    .slice(0, 4);
-
   for (const c of builtClusters) {
-    const bestTakeaway =
-      c.posts.find((p) => p.takeawayZh)?.takeawayZh ||
-      c.posts.map((p) => p.titleZh || p.title).slice(0, 2).join("；");
     db.insert(schema.communityClusters)
       .values({
         clusterDate: today,
         topicZh: c.topicZh,
-        summaryZh: bestTakeaway,
-        debatePointsJson: JSON.stringify(
-          Array.from(new Set(c.posts.map((p) => p.source)))
-        ),
-        postIdsJson: JSON.stringify(c.posts.map((p) => p.id)),
-        totalHeat: Math.round(c.totalHeat),
+        summaryZh: c.summaryZh,
+        sourcesJson: JSON.stringify(c.sources),
+        debatePointsJson: JSON.stringify(c.debatePoints),
+        postIdsJson: JSON.stringify(c.postIds),
+        totalHeat: c.totalHeat,
         createdAt: now,
       })
       .run();
+
+    for (const pid of c.postIds) {
+      db.update(schema.communityPosts)
+        .set({ clusterTopic: c.topicZh })
+        .where(eq(schema.communityPosts.id, pid))
+        .run();
+    }
   }
 
   return { fetched: rawPosts.length, inserted, errors };

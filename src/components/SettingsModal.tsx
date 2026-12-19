@@ -27,8 +27,12 @@ interface MaskedSettingsResp {
   githubTokenSet: boolean;
   githubTokenMasked: string;
   openalexApiKeySet: boolean;
+  artificialAnalysisApiKeySet: boolean;
+  artificialAnalysisApiKeyMasked: string;
   linuxdoApiKeySet: boolean;
   linuxdoApiUsername: string;
+  linuxdoFeedUrl: string;
+  linuxdoBaseUrl: string;
 }
 
 interface UsageStats {
@@ -43,7 +47,8 @@ const TASK_LABELS: Record<string, string> = {
   papers_batch_translate: "论文标题批量翻译",
   github_batch_translate: "GitHub 简介批量翻译",
   community_layer1_batch: "社区标题批量翻译聚类",
-  community_layer2_top5: "社区 Top5 焦点摘要",
+  community_cross_cluster: "社区跨平台话题聚类",
+  community_layer2_top5: "社区高赞评论摘要",
   daily_briefing: "每日晨报导读",
   analyze_paper: "按需论文精读",
   analyze_paper_fulltext: "按需论文全文精读",
@@ -71,8 +76,11 @@ export function SettingsModal() {
   const [skipCommunityTop5, setSkipCommunityTop5] = useState(false);
   const [githubTokenInput, setGithubTokenInput] = useState("");
   const [openalexKeyInput, setOpenalexKeyInput] = useState("");
+  const [aaKeyInput, setAaKeyInput] = useState("");
   const [linuxdoKeyInput, setLinuxdoKeyInput] = useState("");
   const [linuxdoUsername, setLinuxdoUsername] = useState("");
+  const [linuxdoFeedUrl, setLinuxdoFeedUrl] = useState("");
+  const [linuxdoBaseUrl, setLinuxdoBaseUrl] = useState("https://linux.do");
   const [syncCron, setSyncCron] = useState("30 7 * * *");
 
   const [saving, setSaving] = useState(false);
@@ -103,9 +111,12 @@ export function SettingsModal() {
           setSyncCron(s.syncCron);
           setSkipCommunityTop5(s.skipCommunityTop5Summary);
           setLinuxdoUsername(s.linuxdoApiUsername || "");
+          setLinuxdoFeedUrl(s.linuxdoFeedUrl || "");
+          setLinuxdoBaseUrl(s.linuxdoBaseUrl || "https://linux.do");
           setApiKeyInput("");
           setGithubTokenInput("");
           setOpenalexKeyInput("");
+          setAaKeyInput("");
           setLinuxdoKeyInput("");
         }
       })
@@ -184,8 +195,11 @@ export function SettingsModal() {
           skipCommunityTop5Summary: skipCommunityTop5,
           githubToken: githubTokenInput || undefined,
           openalexApiKey: openalexKeyInput || undefined,
+          artificialAnalysisApiKey: aaKeyInput || undefined,
           linuxdoApiKey: linuxdoKeyInput || undefined,
           linuxdoApiUsername: linuxdoUsername,
+          linuxdoFeedUrl,
+          linuxdoBaseUrl,
         }),
       });
       const d = await res.json();
@@ -195,6 +209,7 @@ export function SettingsModal() {
       setApiKeyInput("");
       setGithubTokenInput("");
       setOpenalexKeyInput("");
+      setAaKeyInput("");
       setLinuxdoKeyInput("");
       setLlmConfigured(Boolean(d.settings?.apiKeySet));
       setSaveNotice("设置已保存");
@@ -536,6 +551,22 @@ export function SettingsModal() {
                   className="w-full rounded-md border border-border bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-accent"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs text-ink-muted">
+                  Artificial Analysis API Key（免费申请，解锁 Intelligence Index、输出速度 tok/s 与首字延迟 TTFT；未填时自动使用 LMArena ELO × OpenRouter 公开定价）
+                </label>
+                <input
+                  type="password"
+                  value={aaKeyInput}
+                  onChange={(e) => setAaKeyInput(e.target.value)}
+                  placeholder={
+                    current?.artificialAnalysisApiKeySet
+                      ? `已配置（${current.artificialAnalysisApiKeyMasked}），留空保留`
+                      : "aa_...（可选）"
+                  }
+                  className="w-full rounded-md border border-border bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+                />
+              </div>
               <div>
                 <label className="mb-1 block text-xs text-ink-muted">
                   OpenAlex 免费 API Key
@@ -566,6 +597,27 @@ export function SettingsModal() {
                     onChange={(e) => setLinuxdoKeyInput(e.target.value)}
                     placeholder={current?.linuxdoApiKeySet ? "已配置" : "Api-Key"}
                     className="flex-1 rounded-md border border-border bg-surface px-2 py-2 text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs text-ink-muted">
+                  Linux.do 自定义 RSS / JSON 镜像地址（直连如遇 Cloudflare 校验，可填授权 RSS（含 api_key）或自建 RSSHub / 镜像地址）
+                </label>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={linuxdoFeedUrl}
+                    onChange={(e) => setLinuxdoFeedUrl(e.target.value)}
+                    placeholder="https://linux.do/latest.rss?api_key=..."
+                    className="sm:col-span-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
+                  />
+                  <input
+                    type="text"
+                    value={linuxdoBaseUrl}
+                    onChange={(e) => setLinuxdoBaseUrl(e.target.value)}
+                    placeholder="Base URL: https://linux.do"
+                    className="rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
                   />
                 </div>
               </div>

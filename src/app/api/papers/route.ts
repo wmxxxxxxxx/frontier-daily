@@ -23,6 +23,7 @@ export async function GET(req: Request) {
     .select({
       targetId: schema.aiAnalyses.targetId,
       mode: schema.aiAnalyses.mode,
+      promptVersion: schema.aiAnalyses.promptVersion,
     })
     .from(schema.aiAnalyses)
     .where(eq(schema.aiAnalyses.targetType, "paper"))
@@ -30,8 +31,11 @@ export async function GET(req: Request) {
 
   const analysisModes = new Map<string, string[]>();
   for (const a of analyses) {
+    // Match active promptVersion per mode (abstract=v1, fulltext=v2)
+    if (a.mode === "fulltext" && a.promptVersion !== "v2") continue;
+    if (a.mode === "abstract" && a.promptVersion !== "v1") continue;
     const arr = analysisModes.get(a.targetId) || [];
-    arr.push(a.mode);
+    if (!arr.includes(a.mode)) arr.push(a.mode);
     analysisModes.set(a.targetId, arr);
   }
 

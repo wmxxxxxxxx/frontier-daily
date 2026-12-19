@@ -153,7 +153,7 @@ export async function chatCompletionText(params: {
       model,
       messages,
       max_tokens: isHighEffort
-        ? Math.max(params.maxTokens ?? 2048, 4096)
+        ? Math.max(params.maxTokens ?? 2048, 8192)
         : (params.maxTokens ?? 2048),
     };
     if (!isReasoningModel) {

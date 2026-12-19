@@ -1,33 +1,15 @@
 import { eq } from "drizzle-orm";
-import * as cheerio from "cheerio";
 import { getDb, schema } from "@/db";
-import { PAPER_ANALYSIS_SYSTEM } from "@/lib/llm/prompts";
+import { fetchArxivFulltextStructured } from "@/lib/analysis/arxiv-html";
+import {
+  PAPER_ANALYSIS_SYSTEM,
+  PAPER_FULLTEXT_ANALYSIS_SYSTEM,
+} from "@/lib/llm/prompts";
 import { createAnalysisSseResponse } from "@/lib/sse";
-import { fetchWithTimeout, safeJsonParse, truncateText } from "@/lib/utils";
+import { safeJsonParse } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
-
-async function fetchArxivFulltextExcerpt(arxivId: string): Promise<string | null> {
-  try {
-    const res = await fetchWithTimeout(`https://arxiv.org/html/${arxivId}`, {
-      timeoutMs: 15000,
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const $ = cheerio.load(html);
-    $("script, style, nav, header, footer, .ltx_bibliography, .ltx_role_refnum").remove();
-    const text = $("article, main, body")
-      .first()
-      .text()
-      .replace(/\s+/g, " ")
-      .trim();
-    if (text.length < 600) return null;
-    return truncateText(text, 15000);
-  } catch {
-    return null;
-  }
-}
 
 export async function POST(
   req: Request,
@@ -60,22 +42,30 @@ export async function POST(
     targetType: "paper",
     targetId: paperId,
     mode,
+    promptVersion: mode === "fulltext" ? "v2" : "v1",
+    maxTokens: mode === "fulltext" ? 5000 : 4096,
     force: Boolean(body.force),
     buildPrompt: async () => {
       const authors = safeJsonParse<string[]>(paper.authorsJson, []).join(", ");
       let extraNote = "基于论文标题与摘要快速精读";
       let fulltextBlock = "";
+      let systemPrompt = PAPER_ANALYSIS_SYSTEM;
+
       if (mode === "fulltext" && paper.arxivId) {
-        const excerpt = await fetchArxivFulltextExcerpt(paper.arxivId);
-        if (excerpt) {
-          fulltextBlock = `\n\n### 论文 HTML 正文摘录（供深度核验方法与实验数据）：\n${excerpt}`;
-          extraNote = "已抓取 arXiv HTML 正文进行深度精读";
+        const structured = await fetchArxivFulltextStructured(paper.arxivId);
+        if (structured) {
+          systemPrompt = PAPER_FULLTEXT_ANALYSIS_SYSTEM;
+          const charK = (structured.totalChars / 1000).toFixed(1);
+          const tableNote =
+            structured.tableCount > 0 ? ` · ${structured.tableCount} 张实验表` : "";
+          extraNote = `已解析 arXiv HTML 全文（${structured.sectionTitles.length} 章节${tableNote} · ${charK}k 字）`;
+          fulltextBlock = `\n\n### 论文 HTML 分章节正文与实验表（共提取章节：${structured.sectionTitles.join("、")}）：\n${structured.excerpt}`;
         } else {
-          extraNote = "该论文暂无可用 arXiv HTML 正文，已自动回退为摘要精读";
+          extraNote = "该论文暂无 arXiv HTML 版本，已自动回退为摘要精读";
         }
       }
       return {
-        system: PAPER_ANALYSIS_SYSTEM,
+        system: systemPrompt,
         user: `标题：${paper.title}
 作者：${authors || "未知"}
 来源：${paper.venue || "arXiv"}（${paper.publishedAt.slice(0, 10)}）

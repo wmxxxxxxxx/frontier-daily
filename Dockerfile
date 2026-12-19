@@ -27,6 +27,7 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 ENV TZ=Asia/Shanghai
 ENV DATABASE_PATH=/app/data/frontier.db
+ENV NODE_USE_ENV_PROXY=1
 
 RUN mkdir -p /app/data
 

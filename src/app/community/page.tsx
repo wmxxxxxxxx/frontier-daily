@@ -7,6 +7,10 @@ import {
   Search,
   Sparkles,
   Flame,
+  Layers,
+  X,
+  AlertCircle,
+  Settings2,
 } from "lucide-react";
 import { useUi } from "@/components/UiContext";
 import { formatRelativeDate } from "@/lib/utils";
@@ -27,6 +31,7 @@ interface CommunityItem {
   tags: string[];
   clusterTopic: string | null;
   takeawayZh: string | null;
+  debatePoints: string[];
   isChineseSource: boolean;
   hasAnalysis: boolean;
 }
@@ -36,7 +41,10 @@ interface ClusterItem {
   topicZh: string;
   summaryZh: string;
   sources: string[];
+  debatePoints: string[];
+  isCrossPlatform: boolean;
   postIds: string[];
+  postCount: number;
   totalHeat: number;
 }
 
@@ -60,13 +68,17 @@ const SOURCE_META: Record<string, { label: string; cls: string }> = {
 };
 
 export default function CommunityPage() {
-  const { openAnalysis, refreshTick } = useUi();
+  const { openAnalysis, openSettings, refreshTick } = useUi();
   const [source, setSource] = useState("all");
   const [windowKey, setWindowKey] = useState<"24h" | "7d">("7d");
   const [search, setSearch] = useState("");
+  const [activeCluster, setActiveCluster] = useState<ClusterItem | null>(null);
   const [items, setItems] = useState<CommunityItem[]>([]);
   const [clusters, setClusters] = useState<ClusterItem[]>([]);
   const [sourceCounts, setSourceCounts] = useState<Record<string, number>>({});
+  const [sourceStatus, setSourceStatus] = useState<
+    Record<string, { ok: boolean; message: string | null }>
+  >({});
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -77,11 +89,14 @@ export default function CommunityPage() {
         window: windowKey,
         q: search.trim(),
       });
-      const res = await fetch(`/api/community?${qs.toString()}`);
+      const res = await fetch(`/api/community?${qs.toString()}`, {
+        cache: "no-store",
+      });
       const d = await res.json();
       setItems(d.items || []);
       setClusters(d.clusters || []);
       setSourceCounts(d.sourceCounts || {});
+      setSourceStatus(d.sourceStatus || {});
     } catch {} finally {
       setLoading(false);
     }
@@ -90,6 +105,10 @@ export default function CommunityPage() {
   useEffect(() => {
     load();
   }, [load, refreshTick]);
+
+  const displayedItems = activeCluster
+    ? items.filter((p) => activeCluster.postIds.includes(p.id))
+    : items;
 
   return (
     <div className="space-y-5">
@@ -103,33 +122,81 @@ export default function CommunityPage() {
       {/* Topic Clusters Strip */}
       {clusters.length > 0 && (
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {clusters.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => setSearch(c.topicZh)}
-              className="rounded-xl border border-border bg-surface p-4 text-left transition hover:border-accent"
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-accent">
-                <Flame className="h-3.5 w-3.5" />
-                <span>焦点话题</span>
-              </div>
-              <div className="mt-1 text-sm font-semibold text-ink">{c.topicZh}</div>
-              <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{c.summaryZh}</p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {c.sources.map((s) => (
+          {clusters.map((c) => {
+            const selected = activeCluster?.id === c.id;
+            return (
+              <button
+                key={c.id}
+                onClick={() => setActiveCluster(selected ? null : c)}
+                className={`flex flex-col rounded-xl border p-4 text-left transition ${
+                  selected
+                    ? "border-accent bg-accent-soft/40 ring-1 ring-accent"
+                    : "border-border bg-surface hover:border-accent"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold">
                   <span
-                    key={s}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      SOURCE_META[s]?.cls || "bg-surface-subtle text-ink-subtle"
+                    className={`inline-flex items-center gap-1 ${
+                      c.isCrossPlatform
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-accent"
                     }`}
                   >
-                    {SOURCE_META[s]?.label || s}
+                    {c.isCrossPlatform ? (
+                      <Layers className="h-3.5 w-3.5" />
+                    ) : (
+                      <Flame className="h-3.5 w-3.5" />
+                    )}
+                    {c.isCrossPlatform ? "跨平台热议" : "焦点话题"}
                   </span>
-                ))}
-              </div>
-            </button>
-          ))}
+                  <span className="font-mono text-[10px] font-normal tabular-nums text-ink-subtle">
+                    {c.postCount || c.postIds.length} 帖
+                  </span>
+                </div>
+                <div className="mt-1.5 text-sm font-semibold text-ink">{c.topicZh}</div>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-muted">
+                  {c.summaryZh}
+                </p>
+                {c.debatePoints && c.debatePoints.length > 0 && (
+                  <ul className="mt-2 space-y-1 border-t border-border/60 pt-2 text-[11px] leading-snug text-ink-muted">
+                    {c.debatePoints.slice(0, 2).map((pt, idx) => (
+                      <li key={idx} className="line-clamp-1">
+                        · {pt}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-auto flex flex-wrap gap-1 pt-2.5">
+                  {c.sources.map((s) => (
+                    <span
+                      key={s}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        SOURCE_META[s]?.cls || "bg-surface-subtle text-ink-subtle"
+                      }`}
+                    >
+                      {SOURCE_META[s]?.label || s}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
         </section>
+      )}
+
+      {activeCluster && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent-soft/60 px-3.5 py-2 text-xs">
+          <span className="text-ink">
+            当前话题筛选：<span className="font-semibold text-accent">{activeCluster.topicZh}</span>（显示 {displayedItems.length} 条关联讨论）
+          </span>
+          <button
+            onClick={() => setActiveCluster(null)}
+            className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:text-ink"
+          >
+            <X className="h-3 w-3" />
+            清除话题筛选
+          </button>
+        </div>
       )}
 
       {/* Filters */}
@@ -198,14 +265,45 @@ export default function CommunityPage() {
 
       {/* Discussion Feed */}
       <div className="divide-y divide-border rounded-xl border border-border bg-surface">
-        {loading && items.length === 0 ? (
+        {loading && displayedItems.length === 0 ? (
           <div className="py-12 text-center text-xs text-ink-subtle">加载讨论中...</div>
-        ) : items.length === 0 ? (
+        ) : displayedItems.length === 0 && (source === "linuxdo" || source === "v2ex") && !sourceStatus[source]?.ok ? (
+          <div className="p-8 text-center">
+            <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <AlertCircle className="h-4.5 w-4.5" />
+            </div>
+            <div className="text-sm font-semibold text-ink">
+              {SOURCE_META[source]?.label || source} 暂未拉取到帖子
+            </div>
+            <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">
+              {sourceStatus[source]?.message ||
+                "当前网络环境下直连受限。你可以配置授权 RSS/镜像地址或本地代理后重新同步。"}
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={openSettings}
+                className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                去设置配置接入
+              </button>
+              <a
+                href={source === "linuxdo" ? "https://linux.do" : "https://www.v2ex.com"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-accent"
+              >
+                直接访问 {SOURCE_META[source]?.label}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        ) : displayedItems.length === 0 ? (
           <div className="py-12 text-center text-xs text-ink-subtle">
             暂无符合条件的社区热帖，可切换至「近 7 天」或清空筛选。
           </div>
         ) : (
-          items.map((p) => {
+          displayedItems.map((p) => {
             const sm = SOURCE_META[p.source] || {
               label: p.source,
               cls: "bg-surface-subtle text-ink-muted",
@@ -254,10 +352,19 @@ export default function CommunityPage() {
                   )}
 
                   {p.takeawayZh && (
-                    <p className="mt-1.5 rounded-md bg-surface-subtle/70 px-2.5 py-1.5 text-xs leading-relaxed text-ink-muted">
-                      <span className="font-medium text-ink">核心看点：</span>
-                      {p.takeawayZh}
-                    </p>
+                    <div className="mt-1.5 rounded-md bg-surface-subtle/70 px-2.5 py-2 text-xs leading-relaxed text-ink-muted">
+                      <div>
+                        <span className="font-medium text-ink">核心看点：</span>
+                        {p.takeawayZh}
+                      </div>
+                      {p.debatePoints && p.debatePoints.length > 0 && (
+                        <ul className="mt-1 space-y-0.5 border-t border-border/50 pt-1 text-[11px] text-ink-muted">
+                          {p.debatePoints.slice(0, 3).map((pt, idx) => (
+                            <li key={idx}>· {pt}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -280,7 +387,7 @@ export default function CommunityPage() {
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     )}
                     <Sparkles className="h-3 w-3" />
-                    AI 总结
+                    {p.hasAnalysis ? "查看总结" : "AI 总结"}
                   </button>
 
                   {hasDistinctArticle && (
