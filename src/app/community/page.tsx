@@ -120,20 +120,34 @@ export default function CommunityPage() {
       </div>
 
       {/* Topic Clusters Strip */}
-      {clusters.length > 0 && (
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {clusters.map((c) => {
-            const selected = activeCluster?.id === c.id;
-            return (
-              <button
-                key={c.id}
-                onClick={() => setActiveCluster(selected ? null : c)}
-                className={`flex flex-col rounded-xl border p-4 text-left transition ${
-                  selected
-                    ? "border-accent bg-accent-soft/40 ring-1 ring-accent"
-                    : "border-border bg-surface hover:border-accent"
-                }`}
-              >
+      {clusters.length > 0 && (() => {
+        const isDense = clusters.length >= 5;
+        const gridCls =
+          clusters.length >= 5
+            ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+            : clusters.length === 4
+              ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+              : clusters.length === 3
+                ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                : clusters.length === 2
+                  ? "grid gap-3 sm:grid-cols-2"
+                  : "grid gap-3";
+        return (
+          <section className={gridCls}>
+            {clusters.map((c) => {
+              const selected = activeCluster?.id === c.id;
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => setActiveCluster(selected ? null : c)}
+                  className={`flex flex-col rounded-xl border text-left transition ${
+                    isDense ? "p-3.5" : "p-4"
+                  } ${
+                    selected
+                      ? "border-accent bg-accent-soft/40 ring-1 ring-accent"
+                      : "border-border bg-surface hover:border-accent"
+                  }`}
+                >
                 <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold">
                   <span
                     className={`inline-flex items-center gap-1 ${
@@ -166,23 +180,24 @@ export default function CommunityPage() {
                     ))}
                   </ul>
                 )}
-                <div className="mt-auto flex flex-wrap gap-1 pt-2.5">
-                  {c.sources.map((s) => (
-                    <span
-                      key={s}
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                        SOURCE_META[s]?.cls || "bg-surface-subtle text-ink-subtle"
-                      }`}
-                    >
-                      {SOURCE_META[s]?.label || s}
-                    </span>
-                  ))}
-                </div>
-              </button>
-            );
-          })}
-        </section>
-      )}
+                  <div className="mt-auto flex flex-wrap gap-1 pt-2.5">
+                    {c.sources.map((s) => (
+                      <span
+                        key={s}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          SOURCE_META[s]?.cls || "bg-surface-subtle text-ink-subtle"
+                        }`}
+                      >
+                        {SOURCE_META[s]?.label || s}
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </section>
+        );
+      })()}
 
       {activeCluster && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent-soft/60 px-3.5 py-2 text-xs">

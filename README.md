@@ -6,6 +6,7 @@
 ![SQLite](https://img.shields.io/badge/Storage-SQLite%20WAL-10B981?style=flat-square)
 ![Next.js 15](https://img.shields.io/badge/Stack-Next.js%2015%20%2B%20React%2019-111827?style=flat-square)
 ![OpenAI Compatible](https://img.shields.io/badge/LLM-DeepSeek%20%7C%20Gemini%20%7C%20OpenAI%20%7C%20Qwen-6366F1?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)
 
 ![今日 5 分钟晨报](docs/screenshots/briefing.png)
 
@@ -31,7 +32,7 @@
 
 ### 4. GitHub Star 飙升榜 & 30 天真实历史走势
 - 支持切换 **近 24 小时 / 近 1 周 / 近 1 月** 时间粒度，内置语言筛选、`awesome`/合集类仓库一键隐藏及 NSFW 自动过滤。
-- 通过 ClickHouse `github_events`（GH Archive）批量回填近 **30 天真实每日 Star 增量**，以交互式渐变 **Sparkline** 展示加速趋势（悬停查看每日增量与累计 Star）。
+- 通过 ClickHouse `github_events`（GH Archive）获取近 **30 天趋势形态**，并按 GitHub Trending 真实区间增量校准，以交互式渐变 **Sparkline** 展示加速走势（悬停查看每日估算增量与累计 Star）。
 
 ![GitHub Star 飙升榜与多日走势](docs/screenshots/github.png)
 
@@ -102,7 +103,7 @@ docker compose up -d --build
 | 变量 / 配置项 | 作用 | 是否必填 |
 | :--- | :--- | :--- |
 | `ARTIFICIAL_ANALYSIS_API_KEY` | 解锁模型 Intelligence Index、输出速度 `tok/s` 与首字延迟 `TTFT`（未填自动使用 LMArena ELO × OpenRouter 公开定价） | 可选 |
-| `GITHUB_TOKEN` | 将 GitHub REST API 限额从 60 次/时提升至 5000 次/时，并优先启用 ClickHouse 实时增量榜单 | 可选 |
+| `GITHUB_TOKEN` | 将 GitHub REST API 限额从 60 次/时提升至 5000 次/时，加速仓库元数据与 AI 拆解 | 可选 |
 | `OPENALEX_API_KEY` | 提升学术论文检索配额 | 可选 |
 | `LINUXDO_API_KEY` / `LINUXDO_API_USERNAME` | 使用授权账号访问 Linux.do Discourse JSON / RSS API | 可选 |
 | `LINUXDO_FEED_URL` / `LINUXDO_BASE_URL` | 若匿名直连遇到 Cloudflare 人机校验，可填写授权 RSS（含 `api_key`）或自建 RSSHub / 镜像地址 | 可选 |
@@ -136,3 +137,7 @@ npm run dev
 - **数据存储**：SQLite (`better-sqlite3`, WAL 模式) + Drizzle ORM（启动自动建表与幂等列迁移）
 - **数据采集**：`cheerio` + `hyparquet` / `hyparquet-compressors`（Node 原生解析 LMArena Parquet）+ `node-cron`
 - **AI 编排**：统一 OpenAI-Compatible 双层客户端（支持独立 `reasoning_effort`、流式 SSE 后台解耦与并发去重）
+
+## License
+
+本项目采用 [MIT License](LICENSE) 开源。

@@ -279,28 +279,17 @@ export async function collectGithubTrending(): Promise<{
   const allByRepo = new Map<string, TrendingItem>();
   const windowLists = new Map<"1d" | "7d" | "30d", TrendingItem[]>();
 
-  // Use GitHub Trending HTML as primary when no GITHUB_TOKEN (it already has description/language/totalStars/starsDelta in 1 request!),
-  // OR enrich ClickHouse GH Archive velocity when ClickHouse is responsive and token allows enrichment.
-  const useClickHousePrimary = Boolean(settings.githubToken);
-
+  // Always use GitHub Trending HTML as primary because it returns exact starsDelta & totalStars.
+  // ClickHouse public `github_events` is ~1% sampled with a 2-3 day lag, so use it strictly as fallback
+  // and for relative sparkline shape calibration.
   for (const w of windows) {
     let items: TrendingItem[] = [];
-    if (useClickHousePrimary) {
-      try {
-        items = await fetchClickHouseTrending(w);
-      } catch (err) {
-        errors.push(`ClickHouse(${w}): ${err instanceof Error ? err.message : String(err)}`);
-      }
+    try {
+      items = await fetchGithubTrendingHtml(w);
+    } catch (err) {
+      errors.push(`GitHub Trending(${w}): ${err instanceof Error ? err.message : String(err)}`);
     }
     if (items.length === 0) {
-      try {
-        items = await fetchGithubTrendingHtml(w);
-      } catch (err) {
-        errors.push(`GitHub Trending(${w}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-    // If HTML also failed and we hadn't tried ClickHouse yet, try ClickHouse as fallback
-    if (items.length === 0 && !useClickHousePrimary) {
       try {
         items = await fetchClickHouseTrending(w);
       } catch (err) {
@@ -429,10 +418,27 @@ export async function collectGithubTrending(): Promise<{
     }
   }
 
-  // Batch backfill 30-day real daily star history via ClickHouse GH Archive (non-fatal)
+  // Batch backfill 30-day star trend shape via ClickHouse GH Archive (non-fatal)
+  // Note: public `github_events` on play.clickhouse.com is ~1% sampled with a 2-3 day lag,
+  // so we scale its relative daily shape to match the exact GitHub Trending starsDelta.
   try {
     const repoIds = Array.from(allByRepo.keys());
     const historyMap = await fetchClickHouseStarHistory(repoIds, 30);
+
+    const pickRealRef = (repoId: string): { refDays: number; realDelta: number } | null => {
+      for (const [w, refDays] of [
+        ["30d", 30],
+        ["7d", 7],
+        ["1d", 1],
+      ] as const) {
+        const hit = windowLists.get(w)?.find((x) => x.repoId === repoId);
+        if (hit && hit.source === "trending_html" && hit.starsDelta > 0) {
+          return { refDays, realDelta: hit.starsDelta };
+        }
+      }
+      return null;
+    };
+
     for (const [repoId, rows] of historyMap.entries()) {
       const anchor = allByRepo.get(repoId)?.totalStars || 0;
       if (rows.length === 0 || anchor <= 0) continue;
@@ -444,7 +450,7 @@ export async function collectGithubTrending(): Promise<{
         if (r.date > maxDate) maxDate = r.date;
       }
 
-      // Build continuous 30-day series ending at maxDate and back-project cumulative stars
+      // Build continuous 30-day series ending at maxDate (no lagging flat-zero tail)
       const endMs = Date.parse(`${maxDate}T00:00:00Z`);
       if (Number.isNaN(endMs)) continue;
       const seriesDates: string[] = [];
@@ -452,11 +458,22 @@ export async function collectGithubTrending(): Promise<{
         seriesDates.push(new Date(endMs - i * 86400 * 1000).toISOString().slice(0, 10));
       }
 
+      const ref = pickRealRef(repoId);
+      let scale = 1;
+      if (ref) {
+        const refDates = seriesDates.slice(-ref.refDays);
+        const rawRefSum = refDates.reduce((sum, dt) => sum + (byDate.get(dt) ?? 0), 0);
+        if (rawRefSum > 0 && ref.realDelta > rawRefSum * 1.5) {
+          scale = ref.realDelta / rawRefSum;
+        }
+      }
+
       let runningTotal = anchor;
       const snapshotsToWrite: Array<{ date: string; totalStars: number; dailyDelta: number }> = [];
       for (let i = seriesDates.length - 1; i >= 0; i--) {
         const dt = seriesDates[i];
-        const delta = byDate.get(dt) ?? 0;
+        const rawDelta = byDate.get(dt) ?? 0;
+        const delta = Math.round(rawDelta * scale);
         snapshotsToWrite.push({
           date: dt,
           totalStars: Math.max(0, Math.round(runningTotal)),
@@ -464,6 +481,11 @@ export async function collectGithubTrending(): Promise<{
         });
         runningTotal = Math.max(0, runningTotal - delta);
       }
+
+      // Replace snapshots cleanly for this repo so stale uncalibrated zero-tail rows don't linger
+      db.delete(schema.repoStarSnapshots)
+        .where(eq(schema.repoStarSnapshots.repoId, repoId))
+        .run();
 
       for (const snap of snapshotsToWrite) {
         db.insert(schema.repoStarSnapshots)

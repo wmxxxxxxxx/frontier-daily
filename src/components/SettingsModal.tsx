@@ -537,7 +537,7 @@ export function SettingsModal() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs text-ink-muted">
-                  GitHub Personal Access Token（提升 API 限额至 5000 次/时并启用 ClickHouse 实时增量）
+                  GitHub Personal Access Token（提升 API 限额至 5000 次/时，加速仓库元数据与 AI 拆解）
                 </label>
                 <input
                   type="password"

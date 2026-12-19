@@ -84,6 +84,7 @@ function MiniSparkline({
           setHoverIdx(idx);
         }}
       >
+        <title>基于 GH Archive 趋势形态按真实区间增量校准</title>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#10b981" stopOpacity="0.24" />
@@ -128,14 +129,14 @@ function MiniSparkline({
           <span className="text-ink-muted">
             {activePt.date === "start" ? "起点" : activePt.date.slice(5)}
             {activePt.delta !== undefined && activePt.delta > 0
-              ? ` · +${activePt.delta}`
+              ? ` · ~+${formatCompactNumber(activePt.delta)}`
               : ` · ${formatCompactNumber(activePt.stars)}`}
           </span>
         ) : estimated ? (
           <span>区间增量趋势</span>
         ) : peakDelta > 0 ? (
           <span>
-            近 {points.length} 天 · 峰 +{peakDelta}
+            近 {points.length} 天 · 峰 ~+{formatCompactNumber(peakDelta)}
           </span>
         ) : (
           <span>近 {points.length} 天走势</span>
