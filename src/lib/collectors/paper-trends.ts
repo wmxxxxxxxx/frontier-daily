@@ -377,6 +377,8 @@ export async function collectPaperTrends(): Promise<{
             schema.keywordTrendSnapshots.conceptKey,
           ],
           set: {
+            label: concept.label,
+            labelZh: concept.labelZh,
             paperCount: matched.length,
             totalPapers: total,
             penetrationPct,

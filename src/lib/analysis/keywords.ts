@@ -22,7 +22,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "reasoning_ttc",
-    label: "Reasoning / Test-Time Compute",
+    label: "Reasoning / TTC",
     labelZh: "推理 / 测试时计算",
     patterns: [
       /\breasoning\b/i,
@@ -67,7 +67,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "code_swe",
-    label: "Code / SWE Agents",
+    label: "Code / SWE",
     labelZh: "代码生成 / 软件工程",
     patterns: [
       /\bcode generation\b/i,
@@ -82,7 +82,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "rag_memory",
-    label: "Memory / RAG / Context",
+    label: "Memory / RAG",
     labelZh: "长上下文 / 记忆 / RAG",
     patterns: [
       /\bretrieval[- ]augmented\b/i,
@@ -113,7 +113,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "diffusion_video",
-    label: "Diffusion / Video Gen",
+    label: "Diffusion / Video",
     labelZh: "扩散模型 / 视频生成",
     patterns: [
       /\bdiffusion\b/i,
@@ -139,7 +139,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "embodied_vla",
-    label: "Embodied AI / Robotics",
+    label: "Embodied / VLA",
     labelZh: "具身智能 / 机器人 VLA",
     patterns: [
       /\bembodied\b/i,
@@ -153,7 +153,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "efficiency_moe",
-    label: "MoE / Quantization / Speed",
+    label: "MoE / Efficiency",
     labelZh: "高效架构 / MoE / 量化",
     patterns: [
       /\bmixture[- ]of[- ]experts\b/i,
@@ -170,7 +170,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "benchmark_eval",
-    label: "Benchmark / Evaluation",
+    label: "Benchmark / Eval",
     labelZh: "基准评测 / 评估体系",
     patterns: [
       /\bbenchmark(s|ing)?\b/i,
@@ -183,7 +183,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "safety_alignment",
-    label: "Safety / Alignment / Interp",
+    label: "Safety / Alignment",
     labelZh: "安全对齐 / 可解释性",
     patterns: [
       /\balignment\b/i,
@@ -200,7 +200,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "synthetic_data",
-    label: "Synthetic Data / Scaling",
+    label: "Synthetic Data",
     labelZh: "合成数据 / Scaling Law",
     patterns: [
       /\bsynthetic data\b/i,
@@ -214,7 +214,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "systems_infra",
-    label: "LLM Systems / Serving",
+    label: "LLM Systems",
     labelZh: "推理系统 / 算力基础设施",
     patterns: [
       /\bserving\b/i,
@@ -230,7 +230,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "vision_3d",
-    label: "3D Vision / Gaussian",
+    label: "3D Vision",
     labelZh: "3D 视觉 / 高斯泼溅",
     patterns: [
       /\bgaussian splatting\b/i,
@@ -243,7 +243,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "federated_privacy",
-    label: "Privacy / Edge / On-Device",
+    label: "Edge / Privacy",
     labelZh: "端侧模型 / 隐私计算",
     patterns: [
       /\bon[- ]device\b/i,
@@ -256,7 +256,7 @@ export const CS_AI_CONCEPTS: ConceptDef[] = [
   },
   {
     key: "speech_audio",
-    label: "Speech / Audio AI",
+    label: "Speech / Audio",
     labelZh: "语音 / 音频多模态",
     patterns: [
       /\bspeech recognition\b/i,

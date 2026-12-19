@@ -113,10 +113,7 @@ export default function PapersPage() {
     loadPapers();
   }, [loadPapers, refreshTick]);
 
-  const top10Trends = trends.slice(0, 10).map((t) => ({
-    ...t,
-    shortName: t.labelZh.split(" / ")[0],
-  }));
+  const top10Trends = trends.slice(0, 10);
   const activeTrend = trends.find((t) => t.conceptKey === selectedConcept) || trends[0];
   const axisColor = darkMode ? "#9ca3af" : "#4b5563";
   const gridColor = darkMode ? "#26303d" : "#e5e7eb";
@@ -188,8 +185,8 @@ export default function PapersPage() {
                     />
                     <YAxis
                       type="category"
-                      dataKey="shortName"
-                      width={92}
+                      dataKey="label"
+                      width={136}
                       tick={{ fontSize: 12, fill: axisColor }}
                       axisLine={false}
                       tickLine={false}
@@ -242,8 +239,7 @@ export default function PapersPage() {
               <>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold text-ink">{activeTrend.labelZh}</div>
-                    <div className="text-[11px] text-ink-subtle">{activeTrend.label}</div>
+                    <div className="text-sm font-semibold text-ink">{activeTrend.label}</div>
                   </div>
                   <div className="text-right">
                     <div className="font-mono text-2xl font-semibold tabular-nums text-accent">

@@ -144,7 +144,7 @@ export async function collectPapers(): Promise<{
     const conceptKeys = matchConcepts(`${title} ${abstract}`);
     const defaultTags = conceptKeys
       .slice(0, 2)
-      .map((k) => getConceptByKey(k)?.labelZh.split(" / ")[0] || k);
+      .map((k) => getConceptByKey(k)?.label.split(" / ")[0] || k);
 
     const existing = db
       .select({

@@ -1,6 +1,6 @@
 export const PAPER_BATCH_SYSTEM = `你是资深计算机与 AI 领域的技术情报编辑。
-请将输入的英文论文标题批量翻译为精准、简洁、符合中文科研习惯的标题，并为每篇打上 1-2 个简短领域标签（如：Agent、推理、强化学习、多模态、代码生成、长上下文、效率优化、具身智能、世界模型、安全对齐、系统基础设施、视觉3D）。
-保留常见模型名/框架名/缩写原文（如 LLM、VLM、RAG、RLVR、MoE、SWE-bench）。
+请将输入的英文论文标题批量翻译为精准、简洁、符合中文科研习惯的标题，并为每篇打上 1-2 个简短的**英文原词**技术标签/关键词（例如：Agent、Harness、Reasoning、RLVR、VLM、RAG、Code、MoE、World Model、Embodied AI、Safety、Systems、3D Vision、Diffusion），**不要将标签翻译成中文**。
+标题中请保留常见模型名/框架名/缩写原文（如 LLM、VLM、RAG、RLVR、MoE、SWE-bench）。
 只返回合法 JSON 对象：{"items":[{"id":"...","titleZh":"...","tags":["..."]}]}`;
 
 export const REPO_BATCH_SYSTEM = `你是资深开源工程技术编辑。

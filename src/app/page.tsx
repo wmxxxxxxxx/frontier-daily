@@ -350,7 +350,7 @@ export default function BriefingPage() {
                   href="/papers"
                   className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-2 py-1 text-[11px] text-ink-muted transition hover:text-accent"
                 >
-                  <span>{t.labelZh.split(" / ")[0]}</span>
+                  <span>{t.label}</span>
                   <span className="font-mono font-semibold tabular-nums text-ink">
                     {t.penetrationPct.toFixed(0)}%
                   </span>
