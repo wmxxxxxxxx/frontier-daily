@@ -165,6 +165,7 @@ export async function GET(req: Request) {
       sort,
       snapshotDate: latestSnap.d,
       source: rows[0]?.source || null,
+      sources: Array.from(new Set(rows.map((r) => r.source))),
       languages: Array.from(langCounts.entries())
         .sort((a, b) => b[1] - a[1])
         .map(([name, count]) => ({ name, count })),

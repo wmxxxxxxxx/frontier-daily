@@ -36,10 +36,17 @@ const WINDOW_LABELS: Record<"1d" | "7d" | "30d", string> = {
 type RepoSort = "trending" | "stars_delta" | "total_stars";
 
 const SORT_OPTIONS: Array<{ id: RepoSort; label: string }> = [
-  { id: "trending", label: "Trending 综合" },
+  { id: "trending", label: "综合飙升" },
   { id: "stars_delta", label: "新增 Star" },
   { id: "total_stars", label: "总 Star" },
 ];
+
+const SOURCE_LABELS: Record<string, string> = {
+  trending_html: "GitHub Trending",
+  search_breakout: "新建爆款",
+  community_buzz: "社区热议",
+  clickhouse: "GH Archive",
+};
 
 function MiniSparkline({
   points,
@@ -163,7 +170,7 @@ export default function GithubPage() {
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<RepoItem[]>([]);
   const [languages, setLanguages] = useState<Array<{ name: string; count: number }>>([]);
-  const [source, setSource] = useState<string | null>(null);
+  const [sources, setSources] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -180,7 +187,13 @@ export default function GithubPage() {
       const d = await res.json();
       setItems(d.items || []);
       setLanguages(d.languages || []);
-      setSource(d.source || null);
+      setSources(
+        Array.isArray(d.sources) && d.sources.length > 0
+          ? d.sources
+          : d.source
+            ? [d.source]
+            : []
+      );
     } catch {} finally {
       setLoading(false);
     }
@@ -198,12 +211,12 @@ export default function GithubPage() {
             GitHub Star 飙升项目
           </h1>
           <p className="mt-1 text-xs text-ink-muted">
-            支持按 24 小时 / 1 周 / 1 月切换真实 Star 增量榜单，点击「AI 拆解项目」即可结合 README 与目录结构快速理解项目架构。
+            融合 GitHub Trending、新建爆款雷达与社区热议，支持按 24 小时 / 1 周 / 1 月切换真实 Star 飙升榜，点击「AI 拆解项目」即可结合 README 与目录结构快速理解项目架构。
           </p>
         </div>
-        {source && (
+        {sources.length > 0 && (
           <span className="rounded-md bg-surface px-2.5 py-1 text-[11px] text-ink-subtle ring-1 ring-border">
-            数据源：{source === "clickhouse" ? "GH Archive (ClickHouse)" : "GitHub Trending"}
+            数据源：{sources.map((s) => SOURCE_LABELS[s] || s).join(" + ")}
           </span>
         )}
       </div>
@@ -305,7 +318,7 @@ export default function GithubPage() {
                   </span>
                   {sort !== "trending" && (
                     <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-subtle">
-                      Trending #{r.rank}
+                      综合 #{r.rank}
                     </span>
                   )}
                   <a
@@ -323,6 +336,16 @@ export default function GithubPage() {
                       +{formatCompactNumber(r.starsDelta)} ({WINDOW_LABELS[windowKey]})
                     </span>
                   )}
+                  {r.source === "search_breakout" && (
+                    <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-400">
+                      新建爆款
+                    </span>
+                  )}
+                  {r.source === "community_buzz" && (
+                    <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                      社区热议
+                    </span>
+                  )}
                   {r.isCuratedList && (
                     <span className="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] text-ink-subtle">
                       合集/清单
@@ -338,7 +361,9 @@ export default function GithubPage() {
                 <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
                   {r.descriptionZh || r.description || "暂无项目简介"}
                 </p>
-                {r.descriptionZh && r.description && (
+                {r.descriptionZh &&
+                  r.description &&
+                  r.descriptionZh.trim() !== r.description.trim() && (
                   <p className="mt-0.5 line-clamp-1 text-xs text-ink-subtle">
                     {r.description}
                   </p>
