@@ -22,6 +22,7 @@ interface HfDailyPaperEntry {
     ai_summary?: string | null;
     authors?: Array<{ name?: string }>;
     publishedAt?: string;
+    submittedOnDailyAt?: string;
     ai_keywords?: string[];
   };
   title?: string;
@@ -130,7 +131,11 @@ export async function collectPapers(): Promise<{
     if (!title) continue;
     const abstract = (p.summary || entry.summary || "").trim();
     const publishedAt =
-      entry.submittedOnDailyAt || p.publishedAt || entry.publishedAt || now;
+      p.submittedOnDailyAt ||
+      entry.submittedOnDailyAt ||
+      p.publishedAt ||
+      entry.publishedAt ||
+      now;
     const upvotes = p.upvotes ?? 0;
     const githubStars = p.githubStars ?? 0;
     const communityMentions = mentionMap.get(paperId) ?? 0;
@@ -164,6 +169,7 @@ export async function collectPapers(): Promise<{
     if (existing) {
       db.update(schema.papers)
         .set({
+          publishedAt,
           upvotes,
           githubRepo: p.githubRepo || null,
           githubStars,
@@ -215,7 +221,7 @@ export async function collectPapers(): Promise<{
       .from(schema.papers)
       .where(isNull(schema.papers.titleZh))
       .orderBy(desc(schema.papers.heatScore))
-      .limit(30)
+      .limit(60)
       .all();
 
     for (const batch of chunkArray(untranslated, 15)) {

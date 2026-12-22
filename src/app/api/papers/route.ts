@@ -58,8 +58,21 @@ export async function GET(req: Request) {
     }
   }
 
-  const filtered = rows
-    .filter((r) => r.publishedAt.slice(0, 10) >= cutoff)
+  let fallbackDate: string | null = null;
+  let windowRows = rows.filter((r) => r.publishedAt.slice(0, 10) >= cutoff);
+  if (window === "1d" && windowRows.length === 0 && rows.length > 0) {
+    const latestDate = rows.reduce(
+      (max, r) => {
+        const d = r.publishedAt.slice(0, 10);
+        return d > max ? d : max;
+      },
+      rows[0].publishedAt.slice(0, 10)
+    );
+    windowRows = rows.filter((r) => r.publishedAt.slice(0, 10) === latestDate);
+    fallbackDate = latestDate;
+  }
+
+  const filtered = windowRows
     .map((r) => ({
       id: r.id,
       arxivId: r.arxivId,
@@ -109,6 +122,7 @@ export async function GET(req: Request) {
     {
       window,
       sort,
+      fallbackDate,
       total: filtered.length,
       availableTags: Array.from(allTags.entries())
         .sort((a, b) => b[1] - a[1])
