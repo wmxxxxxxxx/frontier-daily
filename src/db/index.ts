@@ -316,7 +316,9 @@ export function getSqlite(): Database.Database {
     const dbPath = getDbPath();
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const sqlite = new Database(dbPath);
-    sqlite.pragma("journal_mode = WAL");
+    // Use rollback journal (DELETE) instead of WAL so Docker macOS VirtioFS bind-mounts never corrupt -shm shared memory
+    sqlite.pragma("journal_mode = DELETE");
+    sqlite.pragma("synchronous = FULL");
     sqlite.pragma("foreign_keys = ON");
     sqlite.pragma("busy_timeout = 5000");
     sqlite.exec(SCHEMA_SQL);

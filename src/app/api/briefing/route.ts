@@ -55,28 +55,33 @@ export async function GET(req: Request) {
         .orderBy(desc(schema.dailyBriefings.briefingDate))
         .get();
 
-  // Top previews across all 4 dimensions (prefer coding/agent leaderboards)
+  // Top previews across all 4 dimensions (prefer Artificial Analysis, then coding/agent leaderboards)
+  const aaTop = getTopModelsByTrack(db, "aa_intelligence");
   const sweBenchTop = getTopModelsByTrack(db, "swe_bench");
   const codingTop = getTopModelsByTrack(db, "coding");
   const agentTop = getTopModelsByTrack(db, "agent");
 
-  const topModelsTrack: "coding" | "swe_bench" | "agent" | "text" =
-    codingTop.length > 0
-      ? "coding"
-      : sweBenchTop.length > 0
-        ? "swe_bench"
-        : agentTop.length > 0
-          ? "agent"
-          : "text";
+  const topModelsTrack: "aa_intelligence" | "coding" | "swe_bench" | "agent" | "text" =
+    aaTop.length > 0
+      ? "aa_intelligence"
+      : codingTop.length > 0
+        ? "coding"
+        : sweBenchTop.length > 0
+          ? "swe_bench"
+          : agentTop.length > 0
+            ? "agent"
+            : "text";
 
   const topModels =
-    topModelsTrack === "coding"
-      ? codingTop
-      : topModelsTrack === "swe_bench"
-        ? sweBenchTop
-        : topModelsTrack === "agent"
-          ? agentTop
-          : getTopModelsByTrack(db, "text");
+    topModelsTrack === "aa_intelligence"
+      ? aaTop
+      : topModelsTrack === "coding"
+        ? codingTop
+        : topModelsTrack === "swe_bench"
+          ? sweBenchTop
+          : topModelsTrack === "agent"
+            ? agentTop
+            : getTopModelsByTrack(db, "text");
 
   const topCodingModels = {
     coding: codingTop,
@@ -215,6 +220,7 @@ export async function GET(req: Request) {
       breakouts,
       topModels,
       topModelsTrack,
+      topAaModels: aaTop,
       topCodingModels,
       topPapers,
       topRepos,

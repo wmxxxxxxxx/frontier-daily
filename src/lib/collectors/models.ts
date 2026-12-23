@@ -156,6 +156,7 @@ export async function collectModels(): Promise<{
   // Map previous snapshot ranks per track for delta calculation
   const prevRanksByTrack = new Map<string, Map<string, number>>();
   for (const track of [
+    "aa_intelligence",
     "text",
     "coding",
     "agent",
@@ -428,13 +429,141 @@ export async function collectModels(): Promise<{
     errors.push(`SWE-bench: ${msg}`);
   }
 
+  // 2b. Artificial Analysis Intelligence Index (single paginated fetch shared with value metrics)
+  const settings = getEffectiveSettings();
+  let preloadedAa: AaCatalogResult | null = null;
+  if (settings.artificialAnalysisApiKey) {
+    try {
+      preloadedAa = await fetchArtificialAnalysisCatalog(
+        settings.artificialAnalysisApiKey
+      );
+      const lmArenaOpenMap = buildLmArenaOpenSourceMap(db);
+      const dedupedAa = deduplicateAaModels(preloadedAa.rows);
+      const topAa = dedupedAa.slice(0, 40);
+
+      if (topAa.length > 0) {
+        db.delete(schema.modelRankings)
+          .where(
+            and(
+              eq(schema.modelRankings.track, "aa_intelligence"),
+              eq(schema.modelRankings.snapshotDate, snapshotDate)
+            )
+          )
+          .run();
+
+        fetched += topAa.length;
+        const prevMap = prevRanksByTrack.get("aa_intelligence");
+
+        for (let i = 0; i < topAa.length; i++) {
+          const item = topAa[i];
+          const rank = i + 1;
+          const prevRank = prevMap?.get(item.cleanName);
+          const rankDelta = prevRank !== undefined ? prevRank - rank : null;
+          const nextScore = topAa[i + 1] ? topAa[i + 1].qualityScore : item.qualityScore;
+          const marginToNext = roundNum(item.qualityScore - nextScore, 1);
+
+          const isNewTop5 = prevMap !== undefined && prevRank === undefined && rank <= 5;
+          const isJumpTop5 =
+            prevRank !== undefined && rank <= 5 && prevRank - rank >= 3;
+          const isDominantLeader = rank === 1 && marginToNext >= 2;
+          const isBreakout = isNewTop5 || isJumpTop5 || isDominantLeader ? 1 : 0;
+
+          const isOpenSource = inferAaOpenSource(item.raw, item.baseName, lmArenaOpenMap);
+          const score = roundNum(item.qualityScore, 1);
+          const publishDate = item.releaseDate || snapshotDate;
+
+          const values: typeof schema.modelRankings.$inferInsert = {
+            track: "aa_intelligence",
+            source: "artificial_analysis",
+            subCategory: "intelligence_index",
+            modelName: item.cleanName,
+            organization: item.organization,
+            license: isOpenSource === 1 ? "Open Weights" : "Proprietary",
+            isOpenSource,
+            score,
+            scoreLower: null,
+            scoreUpper: null,
+            votes: null,
+            rank,
+            rankDelta,
+            isBreakout,
+            publishDate,
+            snapshotDate,
+            extraJson: JSON.stringify({
+              slug: item.slug,
+              indexVersion: preloadedAa.indexVersion,
+              priceInput1m: item.priceInput1m,
+              priceOutput1m: item.priceOutput1m,
+              priceBlended1m: item.priceBlended1m,
+              tokensPerSecond: item.tokensPerSecond,
+              ttftSeconds: item.ttftSeconds,
+              engineeringIndex: item.engineeringIndex,
+              marginToNext,
+            }),
+            createdAt: now,
+          };
+
+          db.insert(schema.modelRankings)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [
+                schema.modelRankings.track,
+                schema.modelRankings.source,
+                schema.modelRankings.subCategory,
+                schema.modelRankings.modelName,
+                schema.modelRankings.snapshotDate,
+              ],
+              set: {
+                organization: values.organization,
+                license: values.license,
+                isOpenSource: values.isOpenSource,
+                score: values.score,
+                rank: values.rank,
+                rankDelta: values.rankDelta,
+                isBreakout: values.isBreakout,
+                publishDate: values.publishDate,
+                extraJson: values.extraJson,
+                createdAt: now,
+              },
+            })
+            .run();
+          inserted++;
+
+          if (isBreakout && rank <= 5) {
+            const reason = isNewTop5
+              ? `新晋空降 #${rank}`
+              : isJumpTop5
+                ? `跃升 ${rankDelta} 位至 #${rank}`
+                : `领跑 #1，领先次名 +${marginToNext.toFixed(1)} Index`;
+            const verLabel = preloadedAa.indexVersion ? ` v${preloadedAa.indexVersion}` : "";
+            breakoutsToInsert.unshift({
+              modelName: item.cleanName,
+              organization: item.organization,
+              track: "aa_intelligence",
+              rank,
+              score,
+              headlineZh: `${item.cleanName} · ${reason}`,
+              summaryZh: `Artificial Analysis Intelligence Index${verLabel}（${publishDate}）：${item.cleanName}（${item.organization || "未知厂商"}）当前评分 ${score.toFixed(1)}。`,
+              detectedDate: snapshotDate,
+              createdAt: now,
+            });
+          }
+        }
+      }
+    } catch (err) {
+      errors.push(
+        `Artificial Analysis API: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
   for (const b of breakoutsToInsert.slice(0, 6)) {
     db.insert(schema.modelBreakouts).values(b).run();
   }
 
   // 3. Model Value Metrics (Artificial Analysis API v2 primary -> LMArena ELO x OpenRouter zero-key fallback)
   try {
-    const valRes = await collectModelValueMetrics(snapshotDate);
+    const valRes = await collectModelValueMetrics(snapshotDate, preloadedAa);
     fetched += valRes.fetched;
     inserted += valRes.inserted;
     if (valRes.errors.length > 0) errors.push(...valRes.errors);
@@ -603,102 +732,331 @@ function matchOpenRouterPrice(
   return bestScore >= 72 ? best : null;
 }
 
-async function fetchArtificialAnalysisModels(
+interface AaRawModel {
+  slug?: string;
+  id?: string;
+  name?: string;
+  release_date?: string | null;
+  model_creator?: { name?: string; slug?: string };
+  open_weights?: boolean;
+  is_open_weights?: boolean;
+  is_open_source?: boolean;
+  evaluations?: {
+    artificial_analysis_intelligence_index?: number | null;
+    artificial_analysis_coding_index?: number | null;
+    artificial_analysis_math_index?: number | null;
+    artificial_analysis_engineering_index?: number | null;
+  };
+  pricing?: {
+    price_1m_input_tokens?: number | null;
+    price_1m_output_tokens?: number | null;
+    price_1m_blended_3_to_1?: number | null;
+  };
+  performance?: {
+    median_output_tokens_per_second?: number | null;
+    median_time_to_first_token_seconds?: number | null;
+  } | null;
+  performance_v3?: {
+    mean_output_tokens_per_second?: number | null;
+    median_output_tokens_per_second?: number | null;
+    mean_time_to_first_token_seconds?: number | null;
+    median_time_to_first_token_seconds?: number | null;
+  } | null;
+  median_output_tokens_per_second?: number | null;
+  median_time_to_first_token_seconds?: number | null;
+  context_window_tokens?: number | null;
+  context_length?: number | null;
+}
+
+interface AaCatalogResult {
+  tier: string | null;
+  indexVersion: number | null;
+  rows: AaRawModel[];
+}
+
+interface AaDeduplicatedModel {
+  raw: AaRawModel;
+  slug: string;
+  cleanName: string;
+  baseName: string;
+  organization: string;
+  releaseDate: string | null;
+  qualityScore: number;
+  codingScore: number | null;
+  mathScore: number | null;
+  engineeringIndex: number | null;
+  priceInput1m: number | null;
+  priceOutput1m: number | null;
+  priceBlended1m: number | null;
+  tokensPerSecond: number | null;
+  ttftSeconds: number | null;
+  contextLength: number | null;
+}
+
+function cleanAaModelName(name: string): string {
+  return name
+    .replace(/,\s*Default Fallback\b/gi, "")
+    .replace(/\(\s*Default Fallback\s*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function aaBaseModelKey(name: string): string {
+  return cleanAaModelName(name)
+    .replace(/\s*\([^)]*\)\s*$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function buildLmArenaOpenSourceMap(db: ReturnType<typeof getDb>): Map<string, number> {
+  const map = new Map<string, number>();
+  const rows = db
+    .select({
+      modelName: schema.modelRankings.modelName,
+      isOpenSource: schema.modelRankings.isOpenSource,
+    })
+    .from(schema.modelRankings)
+    .where(eq(schema.modelRankings.source, "lmarena"))
+    .all();
+  for (const r of rows) {
+    const key = normalizeModelKey(stripEffortSuffix(r.modelName));
+    if (key && !map.has(key)) {
+      map.set(key, r.isOpenSource);
+    }
+  }
+  return map;
+}
+
+function inferAaOpenSource(
+  row: AaRawModel,
+  baseName: string,
+  lmArenaOpenMap: Map<string, number>
+): number {
+  if (typeof row.open_weights === "boolean") return row.open_weights ? 1 : 0;
+  if (typeof row.is_open_weights === "boolean") return row.is_open_weights ? 1 : 0;
+  if (typeof row.is_open_source === "boolean") return row.is_open_source ? 1 : 0;
+
+  const matched = lmArenaOpenMap.get(normalizeModelKey(baseName));
+  if (matched !== undefined) return matched;
+
+  const orgLow = (row.model_creator?.name || "").toLowerCase();
+  const nameLow = baseName.toLowerCase();
+
+  if (/\bgemma\b/i.test(nameLow) || /\bgpt-oss\b/i.test(nameLow)) return 1;
+  if (
+    orgLow.includes("anthropic") ||
+    orgLow.includes("openai") ||
+    orgLow.includes("google") ||
+    orgLow.includes("amazon") ||
+    orgLow.includes("spacexai") ||
+    orgLow.includes("xai") ||
+    orgLow.includes("x-ai")
+  ) {
+    return 0;
+  }
+
+  if (
+    /\b(deepseek|llama|gemma|gpt-oss|glm-|kimi|minimax|nemotron|olmo|phi-|mimo|step)\b/i.test(
+      nameLow
+    )
+  ) {
+    return 1;
+  }
+  if (/\bqwen/i.test(nameLow) && !/-(max|plus)\b/i.test(nameLow) && !/\bmax\b/i.test(nameLow)) {
+    return 1;
+  }
+
+  return 0;
+}
+
+function deduplicateAaModels(rows: AaRawModel[]): AaDeduplicatedModel[] {
+  const scored: AaDeduplicatedModel[] = [];
+  for (const r of rows) {
+    const quality = toNum(r.evaluations?.artificial_analysis_intelligence_index);
+    if (quality === null || quality <= 0) continue;
+    const rawName = (r.name || r.slug || r.id || "").trim();
+    if (!rawName) continue;
+    const cleanName = cleanAaModelName(rawName);
+    const baseName = cleanName.replace(/\s*\([^)]*\)\s*$/g, "").trim();
+    const slug = (r.slug || r.id || cleanName).trim();
+    if (!slug) continue;
+
+    const priceIn = toNum(r.pricing?.price_1m_input_tokens);
+    const priceOut = toNum(r.pricing?.price_1m_output_tokens);
+    const priceBlendedRaw =
+      toNum(r.pricing?.price_1m_blended_3_to_1) ??
+      (priceIn !== null && priceOut !== null ? (3 * priceIn + priceOut) / 4 : null);
+
+    const tpsRaw =
+      toNum(r.performance_v3?.mean_output_tokens_per_second) ??
+      toNum(r.performance_v3?.median_output_tokens_per_second) ??
+      toNum(r.performance?.median_output_tokens_per_second) ??
+      toNum(r.median_output_tokens_per_second);
+    const ttftRaw =
+      toNum(r.performance_v3?.mean_time_to_first_token_seconds) ??
+      toNum(r.performance_v3?.median_time_to_first_token_seconds) ??
+      toNum(r.performance?.median_time_to_first_token_seconds) ??
+      toNum(r.median_time_to_first_token_seconds);
+
+    scored.push({
+      raw: r,
+      slug,
+      cleanName,
+      baseName: baseName || cleanName,
+      organization: (r.model_creator?.name || "").trim(),
+      releaseDate: r.release_date ? String(r.release_date).slice(0, 10) : null,
+      qualityScore: roundNum(quality, 1),
+      codingScore: toNum(r.evaluations?.artificial_analysis_coding_index),
+      mathScore: toNum(r.evaluations?.artificial_analysis_math_index),
+      engineeringIndex: toNum(r.evaluations?.artificial_analysis_engineering_index),
+      priceInput1m: priceIn !== null ? roundNum(priceIn, 3) : null,
+      priceOutput1m: priceOut !== null ? roundNum(priceOut, 3) : null,
+      priceBlended1m: priceBlendedRaw !== null ? roundNum(priceBlendedRaw, 3) : null,
+      tokensPerSecond: tpsRaw !== null && tpsRaw > 0 ? roundNum(tpsRaw, 1) : null,
+      ttftSeconds: ttftRaw !== null && ttftRaw >= 0 ? roundNum(ttftRaw, 2) : null,
+      contextLength: toNum(r.context_window_tokens ?? r.context_length),
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+    const dateCmp = (b.releaseDate || "").localeCompare(a.releaseDate || "");
+    if (dateCmp !== 0) return dateCmp;
+    if ((b.tokensPerSecond ?? -1) !== (a.tokensPerSecond ?? -1)) {
+      return (b.tokensPerSecond ?? -1) - (a.tokensPerSecond ?? -1);
+    }
+    return (a.priceBlended1m ?? Infinity) - (b.priceBlended1m ?? Infinity);
+  });
+
+  const seen = new Set<string>();
+  const deduped: AaDeduplicatedModel[] = [];
+  for (const item of scored) {
+    const key = aaBaseModelKey(item.cleanName);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(item);
+  }
+  return deduped;
+}
+
+async function fetchArtificialAnalysisCatalog(
   apiKey: string
-): Promise<ValueMetricDraft[]> {
-  const endpoints = [
+): Promise<AaCatalogResult> {
+  const baseCandidates = [
     "https://artificialanalysis.ai/api/v2/language/models",
-    "https://artificialanalysis.ai/api/v2/data/llms/models",
+    "https://artificialanalysis.ai/api/v2/language/models/free",
   ];
+  const headers = { "x-api-key": apiKey, Accept: "application/json" };
+
+  type AaPageResp = {
+    tier?: string;
+    intelligence_index_version?: number;
+    pagination?: {
+      page?: number;
+      page_size?: number;
+      total_pages?: number;
+      has_more?: boolean;
+    };
+    data?: AaRawModel[];
+  };
+
+  let chosenBase = "";
+  let firstJson: AaPageResp | null = null;
   let lastErr: unknown;
-  for (const url of endpoints) {
+
+  for (const baseUrl of baseCandidates) {
     try {
-      const res = await fetchWithTimeout(url, {
-        timeoutMs: 20000,
-        headers: { "x-api-key": apiKey, Accept: "application/json" },
+      const res = await fetchWithTimeout(`${baseUrl}?page=1&page_size=200`, {
+        timeoutMs: 25000,
+        headers,
       });
-      if (res.status === 404) {
-        lastErr = new Error(`${url} -> HTTP 404`);
+      if (res.status === 403 || res.status === 404 || res.status === 410) {
+        lastErr = new Error(`${baseUrl} -> HTTP ${res.status}`);
         continue;
       }
       if (!res.ok) {
         throw new Error(`Artificial Analysis HTTP ${res.status}`);
       }
-      const json = (await res.json()) as {
-        data?: Array<{
-          slug?: string;
-          id?: string;
-          name?: string;
-          model_creator?: { name?: string; slug?: string };
-          open_weights?: boolean;
-          is_open_source?: boolean;
-          evaluations?: {
-            artificial_analysis_intelligence_index?: number | null;
-            artificial_analysis_coding_index?: number | null;
-            artificial_analysis_math_index?: number | null;
-          };
-          pricing?: {
-            price_1m_input_tokens?: number | null;
-            price_1m_output_tokens?: number | null;
-            price_1m_blended_3_to_1?: number | null;
-          };
-          performance_v3?: {
-            mean_output_tokens_per_second?: number | null;
-            median_output_tokens_per_second?: number | null;
-            median_time_to_first_token_seconds?: number | null;
-          };
-          median_output_tokens_per_second?: number | null;
-          median_time_to_first_token_seconds?: number | null;
-          context_window_tokens?: number | null;
-          context_length?: number | null;
-        }>;
-      };
-      const rows = json.data || [];
-      const out: ValueMetricDraft[] = [];
-      for (const r of rows) {
-        const quality = toNum(r.evaluations?.artificial_analysis_intelligence_index);
-        const priceIn = toNum(r.pricing?.price_1m_input_tokens) ?? 0;
-        const priceOut = toNum(r.pricing?.price_1m_output_tokens) ?? 0;
-        const priceBlended =
-          toNum(r.pricing?.price_1m_blended_3_to_1) ?? (3 * priceIn + priceOut) / 4;
-        if (quality === null || quality <= 0 || !Number.isFinite(priceBlended) || priceBlended < 0.01) {
-          continue;
-        }
-        const tps =
-          toNum(r.performance_v3?.mean_output_tokens_per_second) ??
-          toNum(r.performance_v3?.median_output_tokens_per_second) ??
-          toNum(r.median_output_tokens_per_second);
-        const ttft =
-          toNum(r.performance_v3?.median_time_to_first_token_seconds) ??
-          toNum(r.median_time_to_first_token_seconds);
-        const slug = (r.slug || r.id || r.name || "").trim();
-        if (!slug) continue;
-        out.push({
-          source: "artificial_analysis",
-          slug,
-          modelName: (r.name || slug).trim(),
-          organization: (r.model_creator?.name || "").trim(),
-          isOpenSource: r.open_weights || r.is_open_source ? 1 : 0,
-          qualityScore: roundNum(quality, 1),
-          qualityMetric: "aa_intelligence_index",
-          codingScore: toNum(r.evaluations?.artificial_analysis_coding_index),
-          mathScore: toNum(r.evaluations?.artificial_analysis_math_index),
-          priceInput1m: roundNum(priceIn, 3),
-          priceOutput1m: roundNum(priceOut, 3),
-          priceBlended1m: roundNum(priceBlended, 3),
-          tokensPerSecond: tps !== null && tps > 0 ? roundNum(tps, 1) : null,
-          ttftSeconds: ttft !== null && ttft >= 0 ? roundNum(ttft, 2) : null,
-          contextLength: toNum(r.context_window_tokens ?? r.context_length),
-        });
-      }
-      return out;
+      firstJson = (await res.json()) as AaPageResp;
+      chosenBase = baseUrl;
+      break;
     } catch (err) {
       lastErr = err;
     }
   }
-  throw lastErr instanceof Error
-    ? lastErr
-    : new Error("Artificial Analysis API 请求失败");
+
+  if (!firstJson || !chosenBase) {
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error("Artificial Analysis API 请求失败");
+  }
+
+  const allRows: AaRawModel[] = [...(firstJson.data || [])];
+  if (firstJson.pagination?.has_more) {
+    const totalPages = Math.min(firstJson.pagination.total_pages || 10, 10);
+    const pageNums: number[] = [];
+    for (let p = 2; p <= totalPages; p++) pageNums.push(p);
+
+    const restResults = await Promise.all(
+      pageNums.map(async (p) => {
+        const res = await fetchWithTimeout(`${chosenBase}?page=${p}&page_size=200`, {
+          timeoutMs: 25000,
+          headers,
+        });
+        if (!res.ok) {
+          throw new Error(`Artificial Analysis page ${p} HTTP ${res.status}`);
+        }
+        const json = (await res.json()) as AaPageResp;
+        return json.data || [];
+      })
+    );
+    for (const batch of restResults) {
+      allRows.push(...batch);
+    }
+  }
+
+  return {
+    tier: firstJson.tier || null,
+    indexVersion: toNum(firstJson.intelligence_index_version),
+    rows: allRows,
+  };
+}
+
+function aaCatalogToValueMetrics(
+  catalog: AaCatalogResult,
+  lmArenaOpenMap: Map<string, number>
+): ValueMetricDraft[] {
+  const deduped = deduplicateAaModels(catalog.rows);
+  const out: ValueMetricDraft[] = [];
+  for (const item of deduped) {
+    if (
+      item.priceBlended1m === null ||
+      !Number.isFinite(item.priceBlended1m) ||
+      item.priceBlended1m < 0.01
+    ) {
+      continue;
+    }
+    const priceIn = item.priceInput1m ?? 0;
+    const priceOut = item.priceOutput1m ?? 0;
+    out.push({
+      source: "artificial_analysis",
+      slug: item.slug,
+      modelName: item.cleanName,
+      organization: item.organization,
+      isOpenSource: inferAaOpenSource(item.raw, item.baseName, lmArenaOpenMap),
+      qualityScore: item.qualityScore,
+      qualityMetric: "aa_intelligence_index",
+      codingScore: item.codingScore,
+      mathScore: item.mathScore,
+      priceInput1m: roundNum(priceIn, 3),
+      priceOutput1m: roundNum(priceOut, 3),
+      priceBlended1m: roundNum(item.priceBlended1m, 3),
+      tokensPerSecond: item.tokensPerSecond,
+      ttftSeconds: item.ttftSeconds,
+      contextLength: item.contextLength,
+    });
+  }
+  return out;
 }
 
 async function fetchOpenRouterMatchedMetrics(
@@ -810,7 +1168,10 @@ async function fetchOpenRouterMatchedMetrics(
   return out;
 }
 
-export async function collectModelValueMetrics(snapshotDate = todayDateStr()): Promise<{
+export async function collectModelValueMetrics(
+  snapshotDate = todayDateStr(),
+  preloadedAa?: AaCatalogResult | null
+): Promise<{
   fetched: number;
   inserted: number;
   errors: string[];
@@ -821,9 +1182,16 @@ export async function collectModelValueMetrics(snapshotDate = todayDateStr()): P
   const errors: string[] = [];
   let drafts: ValueMetricDraft[] = [];
 
-  if (settings.artificialAnalysisApiKey) {
+  if (preloadedAa) {
+    const lmArenaOpenMap = buildLmArenaOpenSourceMap(db);
+    drafts = aaCatalogToValueMetrics(preloadedAa, lmArenaOpenMap);
+  } else if (settings.artificialAnalysisApiKey) {
     try {
-      drafts = await fetchArtificialAnalysisModels(settings.artificialAnalysisApiKey);
+      const catalog = await fetchArtificialAnalysisCatalog(
+        settings.artificialAnalysisApiKey
+      );
+      const lmArenaOpenMap = buildLmArenaOpenSourceMap(db);
+      drafts = aaCatalogToValueMetrics(catalog, lmArenaOpenMap);
     } catch (err) {
       errors.push(
         `Artificial Analysis API: ${err instanceof Error ? err.message : String(err)}`
@@ -843,6 +1211,18 @@ export async function collectModelValueMetrics(snapshotDate = todayDateStr()): P
 
   if (drafts.length === 0) {
     return { fetched: 0, inserted: 0, errors };
+  }
+
+  const usedSource = drafts[0].source;
+  if (usedSource === "artificial_analysis") {
+    db.delete(schema.modelValueMetrics)
+      .where(
+        and(
+          eq(schema.modelValueMetrics.source, "artificial_analysis"),
+          eq(schema.modelValueMetrics.snapshotDate, snapshotDate)
+        )
+      )
+      .run();
   }
 
   const paretoSet = markParetoFrontier(drafts);

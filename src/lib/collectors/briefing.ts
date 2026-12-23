@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { chatCompletionJSON } from "@/lib/llm/client";
 import { isLlmConfigured } from "@/lib/llm/config";
@@ -28,13 +28,38 @@ export async function generateDailyBriefing(): Promise<{
     .limit(5)
     .all();
 
-  const topModels = db
-    .select()
+  const latestAaSnap = db
+    .select({ d: schema.modelRankings.snapshotDate })
     .from(schema.modelRankings)
-    .where(eq(schema.modelRankings.track, "text"))
-    .orderBy(desc(schema.modelRankings.snapshotDate), schema.modelRankings.rank)
-    .limit(5)
-    .all();
+    .where(eq(schema.modelRankings.track, "aa_intelligence"))
+    .orderBy(desc(schema.modelRankings.snapshotDate))
+    .get();
+
+  const aaTopModels = latestAaSnap
+    ? db
+        .select()
+        .from(schema.modelRankings)
+        .where(
+          and(
+            eq(schema.modelRankings.track, "aa_intelligence"),
+            eq(schema.modelRankings.snapshotDate, latestAaSnap.d)
+          )
+        )
+        .orderBy(schema.modelRankings.rank)
+        .limit(5)
+        .all()
+    : [];
+
+  const isAaPrimary = aaTopModels.length > 0;
+  const topModels = isAaPrimary
+    ? aaTopModels
+    : db
+        .select()
+        .from(schema.modelRankings)
+        .where(eq(schema.modelRankings.track, "text"))
+        .orderBy(desc(schema.modelRankings.snapshotDate), schema.modelRankings.rank)
+        .limit(5)
+        .all();
 
   const topPapers = db
     .select()
@@ -148,16 +173,18 @@ export async function generateDailyBriefing(): Promise<{
   // Rule-based crisp fallback when LLM key isn't configured yet
   if (!headlineZh) {
     const leader = topModels[0];
+    const unitLabel = isAaPrimary ? "Index" : "ELO";
+    const boardLabel = isAaPrimary ? "Artificial Analysis 综合榜" : "通用对话榜";
     headlineZh = leader
-      ? `${leader.modelName} 领跑通用对话榜（${leader.score.toFixed(1)} ELO），同步聚合 ${stats.papersCount} 篇热论文与 ${stats.reposCount} 个飙升项目`
+      ? `${leader.modelName} 领跑${boardLabel}（${leader.score.toFixed(1)} ${unitLabel}），同步聚合 ${stats.papersCount} 篇热论文与 ${stats.reposCount} 个飙升项目`
       : `已同步 ${stats.papersCount} 篇前沿论文、${stats.reposCount} 个 GitHub 飙升项目与 ${stats.communityCount} 条社区热议`;
 
     highlights = [];
     if (topModels[0]) {
       highlights.push({
         category: "model",
-        title: `${topModels[0].modelName} 位居通用榜 #1`,
-        detail: `LMArena 最新 Text Arena 评分 ${topModels[0].score.toFixed(1)} ELO，领先第 2 名 ${topModels[1] ? `${topModels[1].modelName} (${topModels[1].score.toFixed(1)})` : "—"}。`,
+        title: `${topModels[0].modelName} 位居${isAaPrimary ? "AA 综合榜" : "通用榜"} #1`,
+        detail: `${isAaPrimary ? "Artificial Analysis Intelligence Index" : "LMArena 最新 Text Arena"} 评分 ${topModels[0].score.toFixed(1)} ${unitLabel}，领先第 2 名 ${topModels[1] ? `${topModels[1].modelName} (${topModels[1].score.toFixed(1)})` : "—"}。`,
       });
     }
     if (topPapers[0]) {

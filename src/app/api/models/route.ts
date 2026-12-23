@@ -7,6 +7,7 @@ import { safeJsonParse, TRACK_META } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 const ALLOWED_TRACKS = new Set([
+  "aa_intelligence",
   "text",
   "coding",
   "agent",
@@ -19,8 +20,8 @@ const ALLOWED_TRACKS = new Set([
 export async function GET(req: Request) {
   const db = getDb();
   const url = new URL(req.url);
-  const rawTrack = url.searchParams.get("track") || "text";
-  const track = ALLOWED_TRACKS.has(rawTrack) ? rawTrack : "text";
+  const rawTrack = url.searchParams.get("track") || "aa_intelligence";
+  const track = ALLOWED_TRACKS.has(rawTrack) ? rawTrack : "aa_intelligence";
   const openSourceOnly = url.searchParams.get("openSourceOnly") === "1";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
@@ -90,7 +91,15 @@ export async function GET(req: Request) {
       .orderBy(schema.modelRankings.rank)
       .all();
 
-    publishDate = rows[0]?.publishDate || latestSnap.d;
+    if (track === "aa_intelligence") {
+      const dates = rows
+        .map((r) => r.publishDate || "")
+        .filter(Boolean)
+        .sort();
+      publishDate = dates[dates.length - 1] || latestSnap.d;
+    } else {
+      publishDate = rows[0]?.publishDate || latestSnap.d;
+    }
 
     items = rows
       .filter((r) => (!openSourceOnly || r.isOpenSource === 1))

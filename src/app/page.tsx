@@ -52,7 +52,8 @@ interface BriefingData {
     headlineZh: string;
   }>;
   topModels: TopModelItem[];
-  topModelsTrack?: "swe_bench" | "coding" | "agent" | "text";
+  topModelsTrack?: "aa_intelligence" | "swe_bench" | "coding" | "agent" | "text";
+  topAaModels?: TopModelItem[];
   topCodingModels?: {
     swe_bench: TopModelItem[];
     coding: TopModelItem[];
@@ -117,18 +118,27 @@ export default function BriefingPage() {
   const { openAnalysis, refreshTick, triggerRefresh } = useUi();
   const [data, setData] = useState<BriefingData | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
-  const [codingSub, setCodingSub] = useState<"coding" | "swe_bench" | "agent">("coding");
+  const [modelTab, setModelTab] = useState<
+    "aa_intelligence" | "coding" | "swe_bench" | "agent"
+  >("aa_intelligence");
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncingEmpty, setSyncingEmpty] = useState(false);
 
   const load = useCallback(async (date?: string) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const qs = date ? `?date=${encodeURIComponent(date)}` : "";
-      const res = await fetch(`/api/briefing${qs}`);
+      const res = await fetch(`/api/briefing${qs}`, { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(`接口异常 (HTTP ${res.status})`);
+      }
       const json = (await res.json()) as BriefingData;
       setData(json);
-    } catch {} finally {
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "加载晨报失败");
+    } finally {
       setLoading(false);
     }
   }, []);
@@ -164,6 +174,28 @@ export default function BriefingPage() {
     );
   }
 
+  if (errorMsg && !data) {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border border-red-500/30 bg-red-500/5 p-8 text-center">
+        <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
+          <AlertTriangle className="h-5 w-5" />
+        </div>
+        <h1 className="text-lg font-semibold text-ink">加载今日晨报失败</h1>
+        <p className="mt-2 text-sm text-ink-muted">{errorMsg}</p>
+        <p className="mt-1 text-xs text-ink-subtle">
+          数据库文件可能暂时异常或后端服务正在重启，请稍后重试。
+        </p>
+        <button
+          onClick={() => load(selectedDate || undefined)}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white transition hover:bg-accent-hover"
+        >
+          <RefreshCw className="h-4 w-4" />
+          重新加载
+        </button>
+      </div>
+    );
+  }
+
   const isEmpty =
     !data ||
     (data.topModels.length === 0 &&
@@ -192,45 +224,75 @@ export default function BriefingPage() {
     );
   }
 
-  const CODING_TAB_DEFS: Array<{
-    id: "coding" | "swe_bench" | "agent";
+  const MODEL_TAB_DEFS: Array<{
+    id: "aa_intelligence" | "coding" | "swe_bench" | "agent";
     label: string;
     metricLabel: string;
+    models: TopModelItem[];
   }> = [
-    { id: "coding", label: "WebDev", metricLabel: "LMArena ELO" },
-    { id: "swe_bench", label: "SWE-bench", metricLabel: "真实代码库修复率 %" },
-    { id: "agent", label: "Agent", metricLabel: "LMArena ELO" },
+    {
+      id: "aa_intelligence",
+      label: "Artificial Analysis",
+      metricLabel: "Intelligence Index",
+      models: data.topAaModels || [],
+    },
+    {
+      id: "coding",
+      label: "WebDev",
+      metricLabel: "LMArena ELO",
+      models: data.topCodingModels?.coding || [],
+    },
+    {
+      id: "swe_bench",
+      label: "SWE-bench",
+      metricLabel: "真实代码库修复率 %",
+      models: data.topCodingModels?.swe_bench || [],
+    },
+    {
+      id: "agent",
+      label: "Agent",
+      metricLabel: "LMArena ELO",
+      models: data.topCodingModels?.agent || [],
+    },
   ];
 
-  const availableCodingTabs = CODING_TAB_DEFS.filter(
-    (tab) => (data.topCodingModels?.[tab.id]?.length ?? 0) > 0
-  );
+  const availableModelTabs = MODEL_TAB_DEFS.filter((tab) => tab.models.length > 0);
 
-  const activeCodingSub = availableCodingTabs.some((t) => t.id === codingSub)
-    ? codingSub
-    : availableCodingTabs[0]?.id;
+  const activeModelTab = availableModelTabs.some((t) => t.id === modelTab)
+    ? modelTab
+    : availableModelTabs[0]?.id;
 
-  const activeCodingTabMeta = activeCodingSub
-    ? CODING_TAB_DEFS.find((t) => t.id === activeCodingSub)
+  const activeModelTabMeta = activeModelTab
+    ? MODEL_TAB_DEFS.find((t) => t.id === activeModelTab)
     : undefined;
 
   const displayedModels =
-    activeCodingSub && (data.topCodingModels?.[activeCodingSub]?.length ?? 0) > 0
-      ? data.topCodingModels![activeCodingSub]
+    activeModelTabMeta && activeModelTabMeta.models.length > 0
+      ? activeModelTabMeta.models
       : data.topModels;
 
-  const isPercent = activeCodingSub === "swe_bench";
+  const isPercent = activeModelTab === "swe_bench";
+  const isAaIndex = activeModelTab === "aa_intelligence";
 
   const featuredBreakout =
+    (activeModelTab && data.breakouts.find((b) => b.track === activeModelTab)) ??
     data.breakouts.find(
-      (b) => b.track === "swe_bench" || b.track === "coding" || b.track === "agent"
-    ) ?? data.breakouts[0];
+      (b) =>
+        b.track === "aa_intelligence" ||
+        b.track === "coding" ||
+        b.track === "swe_bench" ||
+        b.track === "agent"
+    ) ??
+    data.breakouts[0];
 
-  const modelsLinkHref = activeCodingSub
-    ? `/models?tab=coding_group&sub=${activeCodingSub}`
-    : data.topModelsTrack === "text"
-      ? "/models?tab=text"
-      : "/models?tab=coding_group&sub=coding";
+  const modelsLinkHref =
+    activeModelTab === "aa_intelligence"
+      ? "/models?tab=aa_intelligence"
+      : activeModelTab
+        ? `/models?tab=coding_group&sub=${activeModelTab}`
+        : data.topModelsTrack === "text"
+          ? "/models?tab=text"
+          : "/models?tab=aa_intelligence";
 
   return (
     <div className="space-y-6">
@@ -327,12 +389,14 @@ export default function BriefingPage() {
 
       {/* 2x2 Dimension Preview Grid */}
       <div className="grid gap-5 md:grid-cols-2">
-        {/* Card 1: Models (Coding & Agent) */}
+        {/* Card 1: Models (Artificial Analysis / Coding & Agent) */}
         <section className="flex flex-col rounded-xl border border-border bg-surface p-5">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-ink">编程与 Agent Top 5</h2>
+              <h2 className="text-sm font-semibold text-ink">
+                {isAaIndex ? "Artificial Analysis Top 5" : "编程与 Agent Top 5"}
+              </h2>
             </div>
             <Link
               href={modelsLinkHref}
@@ -343,15 +407,15 @@ export default function BriefingPage() {
             </Link>
           </div>
 
-          {availableCodingTabs.length > 0 && (
+          {availableModelTabs.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                {availableCodingTabs.map((tab) => {
-                  const active = activeCodingSub === tab.id;
+              <div className="flex flex-wrap items-center gap-1">
+                {availableModelTabs.map((tab) => {
+                  const active = activeModelTab === tab.id;
                   return (
                     <button
                       key={tab.id}
-                      onClick={() => setCodingSub(tab.id)}
+                      onClick={() => setModelTab(tab.id)}
                       className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
                         active
                           ? "bg-accent text-white"
@@ -363,9 +427,9 @@ export default function BriefingPage() {
                   );
                 })}
               </div>
-              {activeCodingTabMeta && (
+              {activeModelTabMeta && (
                 <span className="text-[11px] text-ink-subtle">
-                  {activeCodingTabMeta.metricLabel}
+                  {activeModelTabMeta.metricLabel}
                 </span>
               )}
             </div>
@@ -384,7 +448,7 @@ export default function BriefingPage() {
           <div className="divide-y divide-border/70">
             {displayedModels.map((m) => (
               <div
-                key={`${activeCodingSub || data.topModelsTrack || "models"}-${m.rank}-${m.modelName}`}
+                key={`${activeModelTab || data.topModelsTrack || "models"}-${m.rank}-${m.modelName}`}
                 className="flex items-center justify-between gap-3 py-2.5 text-sm"
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -400,7 +464,13 @@ export default function BriefingPage() {
                   </div>
                 </div>
                 <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-ink">
-                  {isPercent ? `${m.score.toFixed(1)}%` : m.score.toFixed(1)}
+                  {isPercent
+                    ? `${m.score.toFixed(1)}%`
+                    : isAaIndex
+                      ? Number.isInteger(m.score)
+                        ? m.score.toFixed(0)
+                        : m.score.toFixed(1)
+                      : m.score.toFixed(1)}
                 </span>
               </div>
             ))}

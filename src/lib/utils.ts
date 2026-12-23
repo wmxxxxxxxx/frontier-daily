@@ -138,6 +138,13 @@ export const TRACK_META: Record<
   string,
   { label: string; shortLabel: string; description: string; unit: string }
 > = {
+  aa_intelligence: {
+    label: "Artificial Analysis 综合榜",
+    shortLabel: "AA 综合",
+    description:
+      "第三方独立自动化客观题库评测（知识办公 / 编程 / 科学 / 推理 4 维加权，Intelligence Index），新模型发布当日同步",
+    unit: "Index",
+  },
   text: {
     label: "通用对话 / 办公",
     shortLabel: "通用办公",
