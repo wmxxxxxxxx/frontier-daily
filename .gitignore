@@ -27,6 +27,8 @@ data/
 *.log
 tmp/
 temp/
+__pycache__/
+*.py[cod]
 
 # Editors & IDEs
 .vscode/

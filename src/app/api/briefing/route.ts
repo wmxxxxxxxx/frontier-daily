@@ -203,6 +203,34 @@ export async function GET(req: Request) {
       totalPapers: t.totalPapers,
     }));
 
+  const latestHorizonDigest = db
+    .select()
+    .from(schema.horizonDigests)
+    .orderBy(desc(schema.horizonDigests.digestDate))
+    .get();
+
+  const horizonItems = latestHorizonDigest
+    ? db
+        .select()
+        .from(schema.horizonItems)
+        .where(eq(schema.horizonItems.digestDate, latestHorizonDigest.digestDate))
+        .orderBy(desc(schema.horizonItems.score))
+        .limit(5)
+        .all()
+        .map((h) => ({
+          id: h.id,
+          itemId: h.itemId,
+          profileId: h.profileId,
+          profileNameZh: h.profileNameZh,
+          sourceLabel: h.sourceLabel,
+          titleZh: h.titleZh,
+          summaryZh: h.summaryZh,
+          score: h.score,
+          url: h.url,
+          discussionUrl: h.discussionUrl,
+        }))
+    : [];
+
   return NextResponse.json(
     {
       llmConfigured: isLlmConfigured(),
@@ -225,6 +253,13 @@ export async function GET(req: Request) {
       topPapers,
       topRepos,
       communityPosts,
+      horizonItems,
+      horizonMeta: latestHorizonDigest
+        ? {
+            digestDate: latestHorizonDigest.digestDate,
+            modelLabel: latestHorizonDigest.modelLabel,
+          }
+        : null,
       topTrends,
       sync: getLatestSyncStatus(),
     },

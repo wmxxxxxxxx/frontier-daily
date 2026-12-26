@@ -18,11 +18,33 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - DATABASE_PATH=/app/data/frontier.db
+      - HORIZON_SIDECAR_URL=http://horizon:8100
       - ENABLE_CRON=${ENABLE_CRON:-1}
       - SYNC_CRON=${SYNC_CRON:-30 7 * * *}
       # 如需在容器内访问直连受限的海外源（如 V2EX/OpenReview），取消注释并填写你的代理地址：
       # - HTTP_PROXY=http://host.docker.internal:7890
       # - HTTPS_PROXY=http://host.docker.internal:7890
-      # - NO_PROXY=localhost,127.0.0.1
+      # - NO_PROXY=localhost,127.0.0.1,horizon
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      horizon:
+        condition: service_started
+
+  horizon:
+    build:
+      context: ./horizon-sidecar
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.11-slim}
+        UV_DEFAULT_INDEX: ${UV_DEFAULT_INDEX:-https://pypi.org/simple}
+    container_name: frontier-horizon
+    restart: unless-stopped
+    volumes:
+      - ./data/horizon:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - HORIZON_APP_ROOT=/app
+      - HORIZON_DATA_DIR=/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"

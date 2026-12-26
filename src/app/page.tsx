@@ -91,6 +91,22 @@ interface BriefingData {
     discussionUrl: string;
     takeawayZh: string | null;
   }>;
+  horizonItems?: Array<{
+    id: number;
+    itemId: string;
+    profileId: string;
+    profileNameZh: string;
+    sourceLabel: string;
+    titleZh: string;
+    summaryZh: string;
+    score: number;
+    url: string;
+    discussionUrl: string;
+  }>;
+  horizonMeta?: {
+    digestDate: string;
+    modelLabel: string;
+  } | null;
   topTrends: Array<{
     conceptKey: string;
     label: string;
@@ -121,6 +137,7 @@ export default function BriefingPage() {
   const [modelTab, setModelTab] = useState<
     "aa_intelligence" | "coding" | "swe_bench" | "agent"
   >("aa_intelligence");
+  const [card4Tab, setCard4Tab] = useState<"horizon" | "community">("horizon");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncingEmpty, setSyncingEmpty] = useState(false);
@@ -620,50 +637,117 @@ export default function BriefingPage() {
           </div>
         </section>
 
-        {/* Card 4: Community Hotspots */}
+        {/* Card 4: Horizon Digest / Community Hotspots */}
         <section className="flex flex-col rounded-xl border border-border bg-surface p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-ink">技术社区高热讨论</h2>
-            </div>
-            <Link
-              href="/community"
-              className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
-            >
-              全部热议
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-
-          <div className="divide-y divide-border/70">
-            {data.communityPosts.map((p) => (
-              <div key={p.id} className="flex items-start justify-between gap-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="line-clamp-2 text-sm font-medium leading-snug text-ink">
-                    {p.titleZh || p.title}
+          {(() => {
+            const hasHorizon = (data.horizonItems?.length ?? 0) > 0;
+            const showHorizon = hasHorizon && card4Tab === "horizon";
+            return (
+              <>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4 text-accent" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      {showHorizon ? "Horizon 今日精选" : "技术社区高热讨论"}
+                    </h2>
+                    {hasHorizon && (
+                      <div className="flex rounded-md border border-border bg-canvas p-0.5 text-[11px]">
+                        <button
+                          onClick={() => setCard4Tab("horizon")}
+                          className={`rounded px-2 py-0.5 font-medium transition ${
+                            showHorizon
+                              ? "bg-surface text-accent shadow-sm"
+                              : "text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          Horizon 精选
+                        </button>
+                        <button
+                          onClick={() => setCard4Tab("community")}
+                          className={`rounded px-2 py-0.5 font-medium transition ${
+                            !showHorizon
+                              ? "bg-surface text-accent shadow-sm"
+                              : "text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          社区原帖
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {p.takeawayZh && (
-                    <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">{p.takeawayZh}</p>
-                  )}
-                  <div className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
-                    <span className="font-medium uppercase">{SRC_LABEL[p.source] || p.source}</span>
-                    <span>▲ {p.score}</span>
-                    <span>💬 {p.commentsCount}</span>
-                  </div>
+                  <Link
+                    href={showHorizon ? "/horizon" : "/community"}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                  >
+                    {showHorizon ? "全部精选" : "全部热议"}
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
                 </div>
-                <a
-                  href={p.discussionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface-subtle/60 px-2 py-1 text-[11px] font-medium text-ink-muted transition hover:border-accent hover:text-accent"
-                >
-                  原帖
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            ))}
-          </div>
+
+                {showHorizon ? (
+                  <div className="divide-y divide-border/70">
+                    {(data.horizonItems || []).map((h) => (
+                      <div key={h.id} className="flex items-start justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <div className="line-clamp-2 text-sm font-medium leading-snug text-ink">
+                            {h.titleZh}
+                          </div>
+                          {h.summaryZh && (
+                            <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">{h.summaryZh}</p>
+                          )}
+                          <div className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              ★ {h.score.toFixed(1)}
+                            </span>
+                            <span>{h.profileNameZh}</span>
+                            <span>· {h.sourceLabel}</span>
+                          </div>
+                        </div>
+                        <a
+                          href={h.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface-subtle/60 px-2 py-1 text-[11px] font-medium text-ink-muted transition hover:border-accent hover:text-accent"
+                        >
+                          原文
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/70">
+                    {data.communityPosts.map((p) => (
+                      <div key={p.id} className="flex items-start justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <div className="line-clamp-2 text-sm font-medium leading-snug text-ink">
+                            {p.titleZh || p.title}
+                          </div>
+                          {p.takeawayZh && (
+                            <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">{p.takeawayZh}</p>
+                          )}
+                          <div className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
+                            <span className="font-medium uppercase">{SRC_LABEL[p.source] || p.source}</span>
+                            <span>▲ {p.score}</span>
+                            <span>💬 {p.commentsCount}</span>
+                          </div>
+                        </div>
+                        <a
+                          href={p.discussionUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface-subtle/60 px-2 py-1 text-[11px] font-medium text-ink-muted transition hover:border-accent hover:text-accent"
+                        >
+                          原帖
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </section>
       </div>
     </div>

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { runSync, type SyncScope } from "@/lib/collectors/orchestrator";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 420;
 
 const BodySchema = z.object({
   scope: z
@@ -14,6 +14,7 @@ const BodySchema = z.object({
       "paper_trends",
       "github",
       "community",
+      "horizon",
       "briefing",
     ])
     .optional(),

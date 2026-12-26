@@ -9,4 +9,6 @@ data
 *.db-wal
 README.md
 docs
+horizon-sidecar
+tests
 .DS_Store

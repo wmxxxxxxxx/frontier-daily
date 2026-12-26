@@ -3,6 +3,7 @@ import { getDb, schema } from "@/db";
 import { generateDailyBriefing } from "./briefing";
 import { collectCommunity } from "./community";
 import { collectGithubTrending } from "./github";
+import { collectHorizon, createHttpHorizonClient } from "@/lib/horizon/collector";
 import { collectModels } from "./models";
 import { collectPaperTrends } from "./paper-trends";
 import { collectPapers } from "./papers";
@@ -14,6 +15,7 @@ export type SyncScope =
   | "paper_trends"
   | "github"
   | "community"
+  | "horizon"
   | "briefing";
 
 interface SyncState {
@@ -121,6 +123,14 @@ export async function runSync(scope: SyncScope = "all") {
     if (scope === "all" || scope === "community") {
       // Collect community before papers so paper communityMentions can cross-reference arXiv IDs
       tasks.push({ key: "community", label: "社区热议", fn: collectCommunity });
+    }
+    if (scope === "horizon") {
+      tasks.push({ key: "horizon", label: "Horizon 精选", fn: () => collectHorizon() });
+    } else if (scope === "all") {
+      const sidecarHealth = await createHttpHorizonClient().health();
+      if (sidecarHealth.ok) {
+        tasks.push({ key: "horizon", label: "Horizon 精选", fn: () => collectHorizon() });
+      }
     }
     if (scope === "all" || scope === "papers") {
       tasks.push({ key: "papers", label: "热门论文", fn: collectPapers });

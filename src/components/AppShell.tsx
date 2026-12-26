@@ -9,6 +9,7 @@ import {
   BookText,
   TrendingUp,
   MessageSquare,
+  Radar,
   RefreshCw,
   Settings,
   Sun,
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { href: "/papers", label: "论文雷达", icon: BookText },
   { href: "/github", label: "GitHub 飙升", icon: TrendingUp },
   { href: "/community", label: "社区热议", icon: MessageSquare },
+  { href: "/horizon", label: "Horizon 精选", icon: Radar },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {

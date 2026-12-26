@@ -352,3 +352,48 @@ export const dailyBriefings = sqliteTable("daily_briefings", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const horizonDigests = sqliteTable("horizon_digests", {
+  digestDate: text("digest_date").primaryKey(),
+  runId: text("run_id").notNull(),
+  modelMode: text("model_mode").notNull().default("hybrid"),
+  modelLabel: text("model_label").notNull().default(""),
+  totalFetched: integer("total_fetched").notNull().default(0),
+  selectedCount: integer("selected_count").notNull().default(0),
+  sourceReportJson: text("source_report_json").notNull().default("{}"),
+  tokenUsageJson: text("token_usage_json").notNull().default("{}"),
+  status: text("status").notNull().default("success"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const horizonItems = sqliteTable(
+  "horizon_items",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    digestDate: text("digest_date").notNull(),
+    itemId: text("item_id").notNull(),
+    profileId: text("profile_id").notNull().default("tech-news"),
+    profileNameZh: text("profile_name_zh").notNull().default("科技新闻"),
+    category: text("category").notNull().default("ai-cs"),
+    sourceType: text("source_type").notNull(),
+    sourceLabel: text("source_label").notNull().default(""),
+    titleZh: text("title_zh").notNull(),
+    titleOrig: text("title_orig").notNull().default(""),
+    url: text("url").notNull(),
+    discussionUrl: text("discussion_url").notNull().default(""),
+    author: text("author").notNull().default(""),
+    publishedAt: text("published_at").notNull(),
+    score: real("score").notNull().default(0),
+    scoreReason: text("score_reason").notNull().default(""),
+    summaryZh: text("summary_zh").notNull().default(""),
+    blocksJson: text("blocks_json").notNull().default("[]"),
+    referencesJson: text("references_json").notNull().default("[]"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_horizon_item").on(table.digestDate, table.itemId),
+    index("idx_horizon_date_score").on(table.digestDate, table.score),
+  ]
+);

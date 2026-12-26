@@ -284,6 +284,48 @@ CREATE TABLE IF NOT EXISTS daily_briefings (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS horizon_digests (
+  digest_date TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  model_mode TEXT NOT NULL DEFAULT 'hybrid',
+  model_label TEXT NOT NULL DEFAULT '',
+  total_fetched INTEGER NOT NULL DEFAULT 0,
+  selected_count INTEGER NOT NULL DEFAULT 0,
+  source_report_json TEXT NOT NULL DEFAULT '{}',
+  token_usage_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'success',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS horizon_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  digest_date TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  profile_id TEXT NOT NULL DEFAULT 'tech-news',
+  profile_name_zh TEXT NOT NULL DEFAULT '科技新闻',
+  category TEXT NOT NULL DEFAULT 'ai-cs',
+  source_type TEXT NOT NULL,
+  source_label TEXT NOT NULL DEFAULT '',
+  title_zh TEXT NOT NULL,
+  title_orig TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,
+  discussion_url TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  published_at TEXT NOT NULL,
+  score REAL NOT NULL DEFAULT 0,
+  score_reason TEXT NOT NULL DEFAULT '',
+  summary_zh TEXT NOT NULL DEFAULT '',
+  blocks_json TEXT NOT NULL DEFAULT '[]',
+  references_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_horizon_item
+  ON horizon_items(digest_date, item_id);
+CREATE INDEX IF NOT EXISTS idx_horizon_date_score
+  ON horizon_items(digest_date, score);
 `;
 
 type DbGlobal = typeof globalThis & {

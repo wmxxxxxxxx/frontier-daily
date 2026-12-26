@@ -69,6 +69,7 @@ const SETTING_KEYS = [
   "linuxdo_api_username",
   "linuxdo_feed_url",
   "linuxdo_base_url",
+  "horizon_config_json",
 ] as const;
 
 function normalizeEffort(
