@@ -9,6 +9,7 @@ process.env.DATABASE_PATH = path.join(tmpDir, "test.db");
 
 import { upsertSetting } from "../src/lib/llm/config";
 import { getDb, schema } from "../src/db";
+import { GET as getCommunityRoute } from "../src/app/api/community/route";
 import {
   collectHorizon,
   getHorizonDigestView,
@@ -197,6 +198,72 @@ describe("Seam 2 & Seam 5 (fault tolerance): Horizon collector, backfill & idemp
     assert.equal(posts.length, 2);
     assert.ok(posts.some((p) => p.url.includes("arxiv.org/abs/2612.12345")));
     assert.ok(posts.some((p) => p.url.includes("github.com/acme/agent-harness")));
+  });
+
+  it("normalizes backfilled HN IDs, reuses enriched titleZh, triggers community translation, and hides RSS/Reddit backfill from /api/community", async () => {
+    const nowIso = new Date().toISOString();
+    const runResult = makeFakeRunResult({
+      rawItems: [
+        ...makeFakeRunResult().rawItems,
+        {
+          id: "hackernews:story:510999",
+          sourceType: "hackernews",
+          title: "vLLM announces new scheduler",
+          url: "https://vllm.ai/blog/scheduler",
+          discussionUrl: "https://news.ycombinator.com/item?id=510999",
+          author: "alice",
+          sourceLabel: "Hacker News",
+          score: 320,
+          commentsCount: 40,
+          publishedAt: nowIso,
+        },
+        {
+          id: "hackernews:story:51106023",
+          sourceType: "hackernews",
+          title: "Small, quirky, needy: building language models from scratch [video]",
+          url: "https://example.com/llm-video",
+          discussionUrl: "https://news.ycombinator.com/item?id=51106023",
+          author: "bob",
+          sourceLabel: "Hacker News",
+          score: 226,
+          commentsCount: 24,
+          publishedAt: nowIso,
+        },
+      ],
+    });
+
+    let translateCalls = 0;
+    await collectHorizon({
+      client: makeFakeClient(async () => runResult),
+      digestDate: "2026-12-26",
+      translateCommunity: async () => {
+        translateCalls++;
+        return [];
+      },
+    });
+
+    assert.equal(translateCalls, 1);
+
+    const posts = getDb().select().from(schema.communityPosts).all();
+    const enrichedHn = posts.find((p) => p.id === "hn:510999");
+    const rawHn = posts.find((p) => p.id === "hn:51106023");
+    assert.equal(enrichedHn?.externalId, "510999");
+    assert.equal(enrichedHn?.titleZh, "开源推理引擎 vLLM 发布新调度架构");
+    assert.equal(rawHn?.externalId, "51106023");
+    assert.equal(rawHn?.titleZh, null);
+
+    // /api/community only returns community platforms (not raw RSS/Reddit backfill)
+    const res = await getCommunityRoute(new Request("http://localhost/api/community?window=24h"));
+    const body = (await res.json()) as {
+      sourceCounts: Record<string, number>;
+      items: Array<{ id: string; source: string }>;
+    };
+    assert.equal(body.sourceCounts.all, 2);
+    assert.equal(body.sourceCounts.hn, 2);
+    assert.deepEqual(
+      body.items.map((i) => i.id).sort(),
+      ["hn:510999", "hn:51106023"]
+    );
   });
 
   it("degrades gracefully when sidecar is unreachable without throwing", async () => {

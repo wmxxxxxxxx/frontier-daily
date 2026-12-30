@@ -1,5 +1,9 @@
 import { desc, eq } from "drizzle-orm";
 import { getDb, getSqlite, schema } from "@/db";
+import {
+  COMMUNITY_DISPLAY_SOURCES,
+  translateUntranslatedCommunityPosts,
+} from "@/lib/collectors/community";
 import { logLlmUsage } from "@/lib/llm/client";
 import { getEffectiveSettings, isLlmConfigured } from "@/lib/llm/config";
 import { safeJsonParse, todayDateStr } from "@/lib/utils";
@@ -223,38 +227,68 @@ function mapRawToCommunitySource(sourceType: string): string {
   return sourceType;
 }
 
-function backfillRawItemsToCommunity(rawItems: SidecarRawItem[], now: string) {
+const DISPLAY_SOURCE_SET = new Set<string>(COMMUNITY_DISPLAY_SOURCES);
+
+function backfillRawItemsToCommunity(
+  rawItems: SidecarRawItem[],
+  enrichedItems: SidecarEnrichedItem[],
+  now: string
+): number {
   const db = getDb();
+  const enrichedTitleById = new Map<string, string>();
+  const enrichedTitleByUrl = new Map<string, string>();
+  for (const item of enrichedItems) {
+    const titleZh = (item.titleZh || "").trim();
+    if (!titleZh) continue;
+    if (isMostlyChinese(titleZh) || titleZh !== (item.titleOrig || "").trim()) {
+      if (item.itemId) enrichedTitleById.set(item.itemId, titleZh);
+      if (item.url) enrichedTitleByUrl.set(item.url, titleZh);
+    }
+  }
+
+  let untranslatedDisplayCount = 0;
   for (const raw of rawItems) {
     if (!raw.id || !raw.title || !raw.url) continue;
     const source = mapRawToCommunitySource(raw.sourceType);
-    const id =
-      source === "hn" && !raw.id.startsWith("hn:")
-        ? `hn:${raw.id.split(":").pop() || raw.id}`
-        : `hz:${raw.id}`;
+    const hnNumericId = source === "hn" ? raw.id.split(":").pop() || raw.id : null;
+    const id = source === "hn" && hnNumericId ? `hn:${hnNumericId}` : `hz:${raw.id}`;
+    const externalId = source === "hn" && hnNumericId ? hnNumericId : raw.id;
+    const rawTitle = raw.title.trim();
+    const zh = isMostlyChinese(rawTitle);
+    const enrichedTitle =
+      enrichedTitleById.get(raw.id) ??
+      enrichedTitleById.get(id) ??
+      enrichedTitleByUrl.get(raw.url) ??
+      null;
+    const resolvedTitleZh = zh ? rawTitle : enrichedTitle;
+
     const existing = db
-      .select({ id: schema.communityPosts.id })
+      .select({ id: schema.communityPosts.id, titleZh: schema.communityPosts.titleZh })
       .from(schema.communityPosts)
       .where(eq(schema.communityPosts.id, id))
       .get();
     if (existing) {
       db.update(schema.communityPosts)
         .set({
+          externalId,
           score: raw.score ?? 0,
           commentsCount: raw.commentsCount ?? 0,
+          ...(!existing.titleZh && resolvedTitleZh ? { titleZh: resolvedTitleZh } : {}),
         })
         .where(eq(schema.communityPosts.id, id))
         .run();
+      if (DISPLAY_SOURCE_SET.has(source) && !existing.titleZh && !resolvedTitleZh) {
+        untranslatedDisplayCount++;
+      }
       continue;
     }
-    const zh = isMostlyChinese(raw.title);
     db.insert(schema.communityPosts)
       .values({
         id,
         source,
-        externalId: raw.id,
-        title: raw.title.trim(),
-        titleZh: zh ? raw.title.trim() : null,
+        externalId,
+        title: rawTitle,
+        titleZh: resolvedTitleZh,
         url: raw.url,
         discussionUrl: raw.discussionUrl || raw.url,
         author: raw.author || "",
@@ -270,12 +304,17 @@ function backfillRawItemsToCommunity(rawItems: SidecarRawItem[], now: string) {
         fetchedAt: now,
       })
       .run();
+    if (DISPLAY_SOURCE_SET.has(source) && !resolvedTitleZh) {
+      untranslatedDisplayCount++;
+    }
   }
+  return untranslatedDisplayCount;
 }
 
 export async function collectHorizon(options?: {
   client?: HorizonSidecarClient;
   digestDate?: string;
+  translateCommunity?: () => Promise<string[]>;
 }): Promise<{
   fetched: number;
   inserted: number;
@@ -379,9 +418,18 @@ export async function collectHorizon(options?: {
         .run();
     }
 
-    backfillRawItemsToCommunity(runResult.rawItems || [], now);
+    return backfillRawItemsToCommunity(
+      runResult.rawItems || [],
+      runResult.enrichedItems || [],
+      now
+    );
   });
-  tx();
+  const untranslatedCommunityCount = tx();
+
+  const translateErrors =
+    untranslatedCommunityCount > 0
+      ? await (options?.translateCommunity ?? translateUntranslatedCommunityPosts)()
+      : [];
 
   if (runResult.tokenUsage && runResult.tokenUsage.totalTokens > 0) {
     logLlmUsage({
@@ -399,7 +447,7 @@ export async function collectHorizon(options?: {
   return {
     fetched: runResult.totalFetched ?? runResult.rawItems?.length ?? 0,
     inserted: runResult.enrichedItems.length,
-    errors: sourceErrors,
+    errors: [...sourceErrors, ...translateErrors],
     digestDate,
     runId: runResult.runId,
   };

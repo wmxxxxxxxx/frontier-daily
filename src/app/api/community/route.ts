@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { COMMUNITY_DISPLAY_SOURCES } from "@/lib/collectors/community";
 import { safeJsonParse } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +48,7 @@ export async function GET(req: Request) {
   const allPosts = db
     .select()
     .from(schema.communityPosts)
+    .where(inArray(schema.communityPosts.source, [...COMMUNITY_DISPLAY_SOURCES]))
     .orderBy(desc(schema.communityPosts.publishedAt), desc(schema.communityPosts.score))
     .all();
 
@@ -131,7 +133,7 @@ export async function GET(req: Request) {
     .orderBy(desc(schema.communityClusters.clusterDate))
     .get();
 
-  const KNOWN_SOURCES = new Set(["hn", "lobsters", "v2ex", "linuxdo"]);
+  const KNOWN_SOURCES = new Set<string>(COMMUNITY_DISPLAY_SOURCES);
 
   const clusters = latestClusterDate
     ? db
